@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { fetchJSON } from '../lib/api';
+import ProtectSol from './ProtectSol';
 import './PaperDesk.css';
 
 type Kind = 'call' | 'put';
@@ -60,12 +61,12 @@ const sol = (quantity: number) =>
   Number(quantity).toLocaleString('en-US', { maximumFractionDigits: 9 });
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed. Please retry.');
 
-export default function PaperDesk() {
+export default function PaperDesk({ protect = false }: { protect?: boolean }) {
   const auth = useAuth();
   if (!auth.userId)
     return (
       <main className="paper-desk">
-        <h1>SOL paper trading</h1>
+        <h1>{protect ? 'Protect my SOL' : 'SOL paper trading'}</h1>
         {auth.isPrivy ? (
           <button disabled={!auth.ready} onClick={auth.login}>
             Sign in
@@ -75,10 +76,20 @@ export default function PaperDesk() {
         )}
       </main>
     );
-  return <Desk key={auth.userId} owner={auth.userId} getToken={auth.getAuthToken} />;
+  return (
+    <Desk protect={protect} key={auth.userId} owner={auth.userId} getToken={auth.getAuthToken} />
+  );
 }
 
-function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<string | null> }) {
+function Desk({
+  owner,
+  getToken,
+  protect,
+}: {
+  protect: boolean;
+  owner: string;
+  getToken: () => Promise<string | null>;
+}) {
   const token = useRef(getToken);
   token.current = getToken;
   const request = useCallback(async <T,>(path: string, body?: unknown) => {
@@ -110,6 +121,7 @@ function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<stri
   const [lotId, setLotId] = useState('');
   const [revision, refresh] = useState(0);
   const lot = account?.positions.find((p) => p.id === lotId && p.held > 0);
+  const otherOrder = protect && ticket && (ticket.action !== 'buy' || ticket.kind !== 'put');
   const max = Math.min(100, lot?.held ?? 100);
 
   useEffect(() => {
@@ -143,19 +155,17 @@ function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<stri
     if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
     else sessionStorage.removeItem(storageKey);
   }
-  async function quote() {
+  async function quote(order: {
+    action: 'buy' | 'close';
+    strike: number;
+    kind: Kind;
+    quantity: number;
+    position_id?: string;
+  }) {
     setBusy(true);
     setNotice('');
     try {
-      remember(
-        await request<Ticket>('quotes', {
-          action: lot ? 'close' : 'buy',
-          strike: lot?.strike ?? strike,
-          kind: lot?.kind ?? kind,
-          quantity,
-          position_id: lot?.id ?? null,
-        }),
-      );
+      remember(await request<Ticket>('quotes', order));
     } catch (e) {
       setNotice(message(e));
     } finally {
@@ -183,14 +193,19 @@ function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<stri
     <main className="paper-desk">
       <nav>
         <a href="/app">Trading terminal</a>
+        <a href={protect ? '/app/paper' : '/app/protect'}>
+          {protect ? 'Order ticket' : 'Protect my SOL'}
+        </a>
       </nav>
       <header>
-        <h1>SOL paper trading</h1>
+        <h1>{protect ? 'Protect my SOL' : 'SOL paper trading'}</h1>
         <p>Simulated cash and Phoenix hedge fills</p>
       </header>
       {accountError && <p role="alert">{accountError}</p>}
       <section>
-        <h2>{ticket ? 'Review paper quote' : 'Order ticket'}</h2>
+        <h2>
+          {ticket ? 'Review paper quote' : protect ? 'Choose paper protection' : 'Order ticket'}
+        </h2>
         {ticket ? (
           <>
             <p>
@@ -216,9 +231,17 @@ function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<stri
                 <strong>{cash(ticket.hourly_rate * ticket.quantity * 1e6)} USDC</strong>
               </p>
             )}
-            <button disabled={busy} onClick={execute}>
-              Confirm / retry paper trade
-            </button>
+            {otherOrder ? (
+              <p>
+                This pending order came from the trading desk.{' '}
+                <a href="/app/paper">Review it on the order ticket</a> or dismiss it to choose a
+                protective put.
+              </p>
+            ) : (
+              <button disabled={busy} onClick={execute}>
+                Confirm / retry paper trade
+              </button>
+            )}
             <button
               disabled={busy}
               onClick={() => {
@@ -229,11 +252,25 @@ function Desk({ owner, getToken }: { owner: string; getToken: () => Promise<stri
               Dismiss quote
             </button>
           </>
+        ) : protect ? (
+          <ProtectSol
+            disabled={!account || busy}
+            onQuote={(strike, quantity) =>
+              void quote({ action: 'buy', kind: 'put', strike, quantity })
+            }
+          />
         ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void quote();
+              if (lotId && !lot) return;
+              void quote({
+                action: lot ? 'close' : 'buy',
+                strike: lot?.strike ?? strike,
+                kind: lot?.kind ?? kind,
+                quantity,
+                position_id: lot?.id,
+              });
             }}
           >
             <label>

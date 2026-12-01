@@ -11,6 +11,10 @@
   max-width: 1100px;
   margin-inline: auto;
 }
+.paper-desk nav {
+  display: flex;
+  gap: 20px;
+}
 .paper-desk a {
   color: #aee4c0;
 }

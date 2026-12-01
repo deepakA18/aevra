@@ -11,13 +11,19 @@ import './globals.css';
 
 const isApp = /^\/app(\/|$)/.test(window.location.pathname);
 
+const path = window.location.pathname.replace(/\/$/, '');
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isApp ? (
       <InviteGate>
         <PrivyProviderWrapper>
           <ThemeSync />
-          {window.location.pathname.replace(/\/$/, '') === '/app/paper' ? <PaperDesk /> : <App />}
+          {path === '/app/paper' || path === '/app/protect' ? (
+            <PaperDesk protect={path === '/app/protect'} />
+          ) : (
+            <App />
+          )}
           <Toaster
             theme="dark"
             position="top-right"
