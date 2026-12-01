@@ -263,9 +263,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     async with httpx.AsyncClient(base_url=settings.PHOENIX_GATEWAY_URL, timeout=7.0) as gateway:
         app.state.phoenix_gateway = gateway
+        app.state.paper_hedge_wakeup = asyncio.Event()
         worker = None
         if comp.enable_background_tasks:
-            worker = asyncio.create_task(paper_hedge_loop(get_session_factory(), lambda: read_sol_book(gateway)))
+            worker = asyncio.create_task(paper_hedge_loop(
+                get_session_factory(), lambda: read_sol_book(gateway), app.state.paper_hedge_wakeup
+            ))
         try:
             yield
         finally:

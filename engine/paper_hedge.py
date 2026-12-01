@@ -76,8 +76,11 @@ async def reconcile(db, book):
         )
 
 
-async def hedge_loop(factory, read_book):
+async def hedge_loop(factory, read_book, wakeup: asyncio.Event):
     while True:
+        # Clear before scanning so a commit during a scan or fill triggers
+        # another pass. The timeout recovers missed signals and partial fills.
+        wakeup.clear()
         try:
             async with factory() as db:
                 pending = await db.scalar(select(trades.c.id).where(PENDING).limit(1))
@@ -87,4 +90,7 @@ async def hedge_loop(factory, read_book):
                     await reconcile(db, book)
         except Exception:
             logger.exception("Paper hedge reconciliation deferred")
-        await asyncio.sleep(5)
+        try:
+            await asyncio.wait_for(wakeup.wait(), timeout=5)
+        except TimeoutError:
+            pass

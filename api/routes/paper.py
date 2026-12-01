@@ -68,11 +68,15 @@ async def issue(body: QuoteRequest, request: Request, owner: Owner, db: DB):
 
 
 @router.post("/quotes/{quote_id}/execute")
-async def execute(quote_id: UUID, owner: Owner, db: DB):
+async def execute(quote_id: UUID, request: Request, owner: Owner, db: DB):
     try:
-        return await paper.execute(db, owner, str(quote_id))
+        receipt = await paper.execute(db, owner, str(quote_id))
     except paper.PaperError as exc:
         raise HTTPException(exc.status, exc.code) from exc
+    # execute() has exited its transaction. A replay can safely wake a worker
+    # that missed the first notification because it scans only pending intents.
+    request.app.state.paper_hedge_wakeup.set()
+    return receipt
 
 
 @router.get("/portfolio")

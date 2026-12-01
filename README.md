@@ -31,6 +31,8 @@ Use the existing PostgreSQL and Privy setup, install dependencies in the root, f
 
 The authenticated API accepts `POST /api/paper/quotes` with `action`, `kind`, `strike` and integer `quantity`. A close also requires the purchase's `position_id`. Execute the returned ticket with `POST /api/paper/quotes/{id}/execute`. Read balances and fills from `GET /api/paper/portfolio`, and marked operator exposure from `GET /api/paper/risk`. Cash fields ending in `_micro` represent millionths of a paper USDC. PostgreSQL stores each cash transfer with a debit and matching credit.
 
+The gateway shares one Phoenix SOL order-book subscription across hedge reads. During startup or after five seconds without a fresh venue update, concurrent reads share a REST snapshot request. A successful trade commit wakes the local hedge worker. Each worker also scans PostgreSQL at startup and every five seconds while idle to recover pending and partial fills.
+
 To run the retry, restart, partial-fill and settlement tests, set `PHOENIX_PAPER_TEST_DATABASE_URL` to a test PostgreSQL URL using the `postgresql+asyncpg` driver, then run `.venv/bin/python -m pytest tests/test_phoenix_paper.py`. The tests create and remove their own schema.
 
 ## Imported Perennia application

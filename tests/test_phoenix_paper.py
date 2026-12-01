@@ -16,7 +16,7 @@ from api.routes import paper as routes
 from db.paper_schema_v1 import metadata, quotes, trades, transfers
 from db.session import get_db
 from engine import paper
-from engine.paper_hedge import reconcile
+from engine.paper_hedge import hedge_loop, reconcile
 from exchange.phoenix_gateway import PhoenixBook
 
 URL = os.environ.get("PHOENIX_PAPER_TEST_DATABASE_URL")
@@ -47,10 +47,11 @@ async def database():
 
 
 @asynccontextmanager
-async def app_client(connect, owner="alice"):
+async def app_client(connect, owner="alice", wakeup=None):
     engine = connect()
     factory = async_sessionmaker(engine)
     app = FastAPI()
+    app.state.paper_hedge_wakeup = wakeup or asyncio.Event()
     app.include_router(routes.router, prefix="/api")
 
     async def db():
@@ -241,3 +242,38 @@ async def test_paper_requires_sign_in():
     ) as client:
         response = await client.get("/api/paper/portfolio?user=alice")
         assert response.status_code == 401
+
+
+@requires_pg
+async def test_committed_api_trade_wakes_idle_hedger(database):
+    class ObservedWakeup(asyncio.Event):
+        async def wait(self):
+            idle.set()
+            return await super().wait()
+
+    idle = asyncio.Event()
+    wakeup = ObservedWakeup()
+    read = asyncio.Event()
+
+    async def depth():
+        read.set()
+        return book(42, [[75, 100]], [])
+
+    async with app_client(database, wakeup=wakeup) as (client, factory):
+        ticket = await issue(client, BUY)
+        worker = asyncio.create_task(hedge_loop(factory, depth, wakeup))
+        try:
+            await asyncio.wait_for(idle.wait(), timeout=2)
+            idle.clear()
+            response = await client.post(f"quotes/{ticket['id']}/execute")
+            assert response.status_code == 200
+            # Both the first read and the committed fill must precede the five-second rescan.
+            async with asyncio.timeout(2):
+                await read.wait()
+                await idle.wait()
+            state = (await client.get("portfolio")).json()
+            assert len(state["hedge_fills"]) == 1
+            assert state["trades"][0]["residual_sol"] == 0
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)

@@ -1,4 +1,5 @@
 import { createBookReader, createSnapshotReader, SnapshotError } from "./market-data";
+import { startBookStream } from "./book-stream";
 
 export function createHandler(readSnapshot: ReturnType<typeof createSnapshotReader>,
                               readBook: ReturnType<typeof createBookReader>) {
@@ -22,10 +23,17 @@ export function createHandler(readSnapshot: ReturnType<typeof createSnapshotRead
 
 if (import.meta.main) {
   const apiUrl = process.env.PHOENIX_API_URL ?? "https://perp-api.phoenix.trade";
+  const book = startBookStream(apiUrl);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(process.env.PHOENIX_GATEWAY_PORT ?? 8091),
-    fetch: createHandler(createSnapshotReader(apiUrl), createBookReader(apiUrl)),
+    fetch: createHandler(createSnapshotReader(apiUrl), book.read),
   });
   console.info(`Phoenix market snapshots available at ${server.url}v1/markets/SOL`);
+  const stop = () => {
+    book.close();
+    void server.stop(true);
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
 }
