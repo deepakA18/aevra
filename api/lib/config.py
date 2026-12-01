@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_WINDOW_MS: int = Field(default=60_000)
     RATE_LIMIT_MAX_REQUESTS: int = Field(default=240)
 
+    PHOENIX_GATEWAY_URL: str = Field(default="http://127.0.0.1:8091")
+
     # Pacifica REST / WS
     PACIFICA_API_URL: str = Field(default="https://test-api.pacifica.fi/api/v1")
     PACIFICA_WS_URL: str = Field(default="wss://test-ws.pacifica.fi/ws")

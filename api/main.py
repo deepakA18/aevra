@@ -15,6 +15,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,6 +40,7 @@ from api.routes import (  # noqa: E402
     invite,
     market,
     options,
+    phoenix,
     positions,
     rpc,
     strategies,
@@ -254,7 +256,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     else:
         logger.info("Protocol running. Background tasks disabled.")
 
-    yield
+    async with httpx.AsyncClient(base_url=settings.PHOENIX_GATEWAY_URL, timeout=7.0) as gateway:
+        app.state.phoenix_gateway = gateway
+        yield
 
     # Shutdown with timeout
     logger.info("Shutting down...")
@@ -649,6 +653,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api")
     app.include_router(invite.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
+    app.include_router(phoenix.router, prefix="/api")
     app.include_router(options.router, prefix="/api")
     app.include_router(positions.router, prefix="/api")
     app.include_router(funding.router, prefix="/api")

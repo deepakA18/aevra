@@ -1,4 +1,26 @@
-# Perennia
+# Aevra
+
+Aevra adds a Phoenix SOL perpetual market-data gateway to the Perennia options codebase. The Python trading application still uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+
+## Phoenix SOL snapshot
+
+Run the gateway locally with Bun 1.4.4 or newer.
+
+```sh
+cd services/phoenix-gateway
+bun install --frozen-lockfile
+bun run typecheck
+bun test
+bun start
+```
+
+Read `GET http://127.0.0.1:8091/v1/markets/SOL` for the Phoenix SOL perp mark, oracle price, and venue timestamp in milliseconds. Each request fetches a REST snapshot. Missing, invalid, future-dated, or older-than-60-second data produces HTTP 503. Set `PHOENIX_API_URL` for an alternate Phoenix-compatible source and `PHOENIX_GATEWAY_PORT` for a different local port.
+
+### Phoenix options chain
+
+With the gateway and FastAPI running, `GET /api/phoenix/markets/SOL/chain` returns indicative calls and puts at fixed strikes of 70, 75 and 80 USD per SOL. FastAPI resolves the gateway through `PHOENIX_GATEWAY_URL` (default `http://127.0.0.1:8091`). The option model uses the Phoenix oracle price and the baseline SOL volatility surface. The response includes the separate Phoenix perpetual mark, venue timestamp and volatility source. HTTP 503 means a usable snapshot is unavailable.
+
+## Imported Perennia application
 
 **Institutional-grade everlasting options infrastructure built on Pacifica.**
 
@@ -21,17 +43,17 @@ Designed as production-grade infrastructure with explicit risk controls, wallet 
 
 An everlasting option is a geometric series over Black-Scholes prices at fractional time horizons:
 
-$$V = \sum_{n=0}^{N} \left(\frac{1}{2}\right)^{n+1} \cdot V_{\text{BS}}\!\left(S,\, K,\, \sigma,\, r,\, T = n \cdot f\right)$$
+$$V = \sum_{n=1}^{N} \left(\frac{1}{2}\right)^{n} \cdot V_{\text{BS}}\!\left(S,\, K,\, \sigma,\, r,\, T = n \cdot f\right)$$
 
-where $f = \tfrac{1}{8760}$ (one-hour funding period) and $N = 50$ terms. The weight at $n = 50$ is $\approx 4.4 \times 10^{-16}$, making the series numerically exact.
+where $f = \tfrac{1}{8760}$ (one-hour funding period) and $N = 50$ terms. The weight at $n = 50$ is $\approx 8.9 \times 10^{-16}$.
 
 ### Greeks
 
 Greeks are weighted sums of their Black-Scholes equivalents at each tenor:
 
-$$\Delta = \sum_{n=0}^{N} \left(\tfrac{1}{2}\right)^{n+1} \Delta_{\text{BS}}(T\!=\!nf) \qquad \Gamma = \sum_{n=0}^{N} \left(\tfrac{1}{2}\right)^{n+1} \Gamma_{\text{BS}}(T\!=\!nf)$$
+$$\Delta = \sum_{n=1}^{N} \left(\tfrac{1}{2}\right)^{n} \Delta_{\text{BS}}(T\!=\!nf) \qquad \Gamma = \sum_{n=1}^{N} \left(\tfrac{1}{2}\right)^{n} \Gamma_{\text{BS}}(T\!=\!nf)$$
 
-Key property: **Γ is constant over calendar time.** Because there is no expiry, gamma does not accelerate toward expiry — it is purely a function of spot vs. strike. This eliminates pin risk.
+Each valuation uses the same set of tenors. Gamma changes as inputs such as spot or volatility change.
 
 ### Hourly Funding
 
@@ -184,7 +206,7 @@ Pacifica is deeply embedded in Perennia’s runtime and is not treated as a thin
 
 - Perennia subscribes to Pacifica market channels (`trades.*`, `prices`) for near-real-time spot updates.
 - Data is normalized into internal spot state and consumed by Quote, Hedge, Funding, and Risk engines.
-- If Pacifica feed freshness degrades, Perennia activates a bounded fallback simulator to avoid hard protocol stalls.
+- When its stale-price watcher detects an overdue exchange price, Perennia arms the stale-data halt. Fresh updates let the halt clear after its cooldown.
 
 ### 2) Execution Plane (Perp Hedges)
 

@@ -62,3 +62,5 @@ perennia_math/target/
 
 # Internal docs / AI-authored plans + specs — not for public repo
 docs/
+IMPLEMENTATION.md
+/PHOENIX.md
