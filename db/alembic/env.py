@@ -20,13 +20,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 load_dotenv()
 
 from db.models import Base  # noqa: E402
+from db.paper_schema_v1 import metadata as paper_metadata  # noqa: E402
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, paper_metadata]
 
 # Override sqlalchemy.url with DATABASE_URL from environment
 database_url = os.environ.get("DATABASE_URL", "")

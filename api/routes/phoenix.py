@@ -3,17 +3,15 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from core.types import OptionType
-from core.vol_surface import vol_surface_for_symbol
-from engine.quote_engine import QuoteEngine
+from engine.phoenix_pricing import SOL_STRIKES, sol_quote_engine
 from exchange.phoenix_gateway import PhoenixDataError, read_sol_snapshot
 
 router = APIRouter()
-SOL_STRIKES = (70.0, 75.0, 80.0)
 
 
 def _indicative_quotes(spot: float) -> list[dict]:
     # Use the baseline SOL surface until a Phoenix volatility history is available.
-    engine = QuoteEngine(vol_surface_for_symbol("SOL"))
+    engine = sol_quote_engine()
     quotes = []
     for strike in SOL_STRIKES:
         for side in OptionType:

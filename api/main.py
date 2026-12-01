@@ -40,14 +40,18 @@ from api.routes import (  # noqa: E402
     invite,
     market,
     options,
+    paper,
     phoenix,
     positions,
     rpc,
     strategies,
 )
+from db.paper_schema_v1 import metadata as paper_metadata  # noqa: E402
 from db.redis_client import close_redis, init_redis  # noqa: E402
-from db.session import close_engine, init_engine  # noqa: E402
+from db.session import close_engine, get_session_factory, init_engine  # noqa: E402
 from engine.maintenance_engine import run_maintenance_loop  # noqa: E402
+from engine.paper_hedge import hedge_loop as paper_hedge_loop  # noqa: E402
+from exchange.phoenix_gateway import read_sol_book  # noqa: E402
 from exchange.constants import DATA_REST_URL  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -119,6 +123,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _eng = _cae(_url, connect_args=_connect_args)
         async with _eng.begin() as _conn:
             await _conn.run_sync(Base.metadata.create_all)
+            await _conn.run_sync(paper_metadata.create_all)
             # Seed the InsuranceFund singleton — risk loop reads it every
             # tick. The Alembic migration seeds this row, but create_all
             # only builds tables, so dev DBs would otherwise crash on
@@ -258,7 +263,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     async with httpx.AsyncClient(base_url=settings.PHOENIX_GATEWAY_URL, timeout=7.0) as gateway:
         app.state.phoenix_gateway = gateway
-        yield
+        worker = None
+        if comp.enable_background_tasks:
+            worker = asyncio.create_task(paper_hedge_loop(get_session_factory(), lambda: read_sol_book(gateway)))
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
 
     # Shutdown with timeout
     logger.info("Shutting down...")
@@ -654,6 +667,7 @@ def create_app() -> FastAPI:
     app.include_router(invite.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(phoenix.router, prefix="/api")
+    app.include_router(paper.router, prefix="/api")
     app.include_router(options.router, prefix="/api")
     app.include_router(positions.router, prefix="/api")
     app.include_router(funding.router, prefix="/api")

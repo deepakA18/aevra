@@ -211,6 +211,7 @@ export default function LandingPage() {
             }}>
               {mode === 'light' ? <Moon size={14}/> : <Sun size={14}/>}
             </button>
+            <a href="/app/paper" style={{ color: t.ink }}>Paper trading</a>
             <a href="/app" className="launch-btn" style={{
               fontFamily:MONO, fontSize:11, fontWeight:600, letterSpacing:'0.04em',
               padding:'8px 18px', borderRadius:0, textDecoration:'none', marginLeft:4,

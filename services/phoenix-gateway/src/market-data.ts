@@ -8,6 +8,25 @@ export class SnapshotError extends Error {
   }
 }
 
+export function createBookReader(apiUrl: string) {
+  const api = new PhoenixHttpClient({ apiUrl, timeout: 5_000, rateLimitRetry: false });
+  return async () => {
+    const { symbol, slot, bids, asks } = await api.orderbook().getOrderbook("SOL");
+    for (const [levels, direction] of [[bids, -1], [asks, 1]] as const) {
+      if (levels.some(([price, size], i) => !Number.isFinite(price) || price <= 0 ||
+          !Number.isFinite(size) || size <= 0 ||
+          (i > 0 && direction * (price - levels[i - 1][0]) <= 0))) {
+        throw new SnapshotError("invalid_market_data");
+      }
+    }
+    if (symbol !== "SOL" || !Number.isSafeInteger(slot) || slot <= 0 ||
+        (bids.length && asks.length && bids[0][0] >= asks[0][0])) {
+      throw new SnapshotError("invalid_market_data");
+    }
+    return { symbol, slot, bids, asks };
+  };
+}
+
 export function createSnapshotReader(apiUrl: string, now = Date.now) {
   const markets = new PhoenixHttpClient({
     apiUrl,

@@ -1,0 +1,88 @@
+.paper-desk {
+  min-height: 100vh;
+  padding: clamp(20px, 5vw, 72px);
+  background: #111516;
+  color: #f2f4ed;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+.paper-desk > * {
+  max-width: 1100px;
+  margin-inline: auto;
+}
+.paper-desk a {
+  color: #aee4c0;
+}
+.paper-desk header {
+  padding: 28px 0 20px;
+}
+.paper-desk h1 {
+  font-size: clamp(32px, 5vw, 56px);
+  line-height: 1.1;
+}
+.paper-desk h2 {
+  font-size: 22px;
+  font-weight: 600;
+}
+.paper-desk section {
+  border-top: 1px solid #425151;
+  padding: 22px 0;
+  overflow-x: auto;
+}
+.paper-desk p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.paper-desk form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding-top: 12px;
+}
+.paper-desk label {
+  display: grid;
+  gap: 4px;
+}
+.paper-desk button,
+.paper-desk select,
+.paper-desk input {
+  border: 1px solid #647672;
+  border-radius: 5px;
+  padding: 7px 10px;
+  background: #202a28;
+  color: inherit;
+}
+.paper-desk button {
+  background: #bbebca;
+  color: #13221a;
+  font-weight: 600;
+  margin: 4px 8px 0 0;
+}
+.paper-desk button:disabled {
+  opacity: 0.5;
+}
+.paper-desk input {
+  max-width: 8rem;
+}
+.paper-desk table {
+  border-collapse: collapse;
+  margin-top: 18px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.paper-desk caption,
+.paper-desk th {
+  text-align: left;
+}
+.paper-desk caption {
+  font-weight: 600;
+  padding-bottom: 6px;
+}
+.paper-desk th,
+.paper-desk td {
+  border-bottom: 1px solid #38423f;
+  padding: 7px 10px 7px 0;
+}

@@ -1,8 +1,10 @@
-import { createSnapshotReader, SnapshotError } from "./market-data";
+import { createBookReader, createSnapshotReader, SnapshotError } from "./market-data";
 
-export function createHandler(readSnapshot: ReturnType<typeof createSnapshotReader>) {
+export function createHandler(readSnapshot: ReturnType<typeof createSnapshotReader>,
+                              readBook: ReturnType<typeof createBookReader>) {
   return async (request: Request): Promise<Response> => {
-    if (new URL(request.url).pathname !== "/v1/markets/SOL") {
+    const path = new URL(request.url).pathname;
+    if (path !== "/v1/markets/SOL" && path !== "/v1/markets/SOL/book") {
       return new Response(null, { status: 404 });
     }
     if (request.method !== "GET") {
@@ -10,7 +12,7 @@ export function createHandler(readSnapshot: ReturnType<typeof createSnapshotRead
     }
     const headers = { "Cache-Control": "no-store" };
     try {
-      return Response.json(await readSnapshot(), { headers });
+      return Response.json(path.endsWith("/book") ? await readBook() : await readSnapshot(), { headers });
     } catch (error) {
       const code = error instanceof SnapshotError ? error.code : "venue_unavailable";
       return Response.json({ error: code }, { status: 503, headers });
@@ -19,13 +21,11 @@ export function createHandler(readSnapshot: ReturnType<typeof createSnapshotRead
 }
 
 if (import.meta.main) {
-  const readSnapshot = createSnapshotReader(
-    process.env.PHOENIX_API_URL ?? "https://perp-api.phoenix.trade",
-  );
+  const apiUrl = process.env.PHOENIX_API_URL ?? "https://perp-api.phoenix.trade";
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(process.env.PHOENIX_GATEWAY_PORT ?? 8091),
-    fetch: createHandler(readSnapshot),
+    fetch: createHandler(createSnapshotReader(apiUrl), createBookReader(apiUrl)),
   });
   console.info(`Phoenix market snapshots available at ${server.url}v1/markets/SOL`);
 }

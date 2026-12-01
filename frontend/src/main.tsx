@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { PrivyProviderWrapper } from './lib/privy';
 import { ThemeSync } from './ThemeContext';
 import App from './App';
+import PaperDesk from './components/PaperDesk';
 import LandingPage from './LandingPage';
 import InviteGate from './components/InviteGate';
 import './globals.css';
@@ -16,7 +17,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <InviteGate>
         <PrivyProviderWrapper>
           <ThemeSync />
-          <App />
+          {window.location.pathname.replace(/\/$/, '') === '/app/paper' ? <PaperDesk /> : <App />}
           <Toaster
             theme="dark"
             position="top-right"

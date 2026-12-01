@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { createSnapshotReader } from "../src/market-data";
+import { createBookReader, createSnapshotReader } from "../src/market-data";
 import { createHandler } from "../src/server";
 
 const now = 1_800_000_000_000;
@@ -21,16 +21,25 @@ const venue = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
-    if (new URL(request.url).pathname !== "/v1/market/SOL/stats/latest") {
+    if (!["/v1/market/SOL/stats/latest", "/v1/view/orderbook/SOL"].includes(new URL(request.url).pathname)) {
       return new Response(null, { status: 404 });
     }
     return upstream;
   },
 });
-const handler = createHandler(createSnapshotReader(venue.url.origin, () => now));
+const handler = createHandler(createSnapshotReader(venue.url.origin, () => now), createBookReader(venue.url.origin));
 const request = new Request("http://gateway/v1/markets/SOL");
 beforeEach(() => { upstream = Response.json(stats); });
 afterAll(() => { venue.stop(true); });
+
+test("retains slot and base size for paper hedging and rejects a crossed book", async () => {
+  const book = {symbol: "SOL", slot: 40, bids: [[71, 2]], asks: [[72, 1.5]]};
+  const path = new Request("http://gateway/v1/markets/SOL/book");
+  upstream = Response.json(book);
+  expect(await (await handler(path)).json()).toEqual(book);
+  upstream = Response.json({...book, bids: [[74, 2]]});
+  expect((await handler(path)).status).toBe(503);
+});
 
 test("reads through Rise and keeps venue time, oracle and mark distinct", async () => {
   const response = await handler(request);

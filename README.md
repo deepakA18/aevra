@@ -1,6 +1,6 @@
 # Aevra
 
-Aevra adds a Phoenix SOL perpetual market-data gateway to the Perennia options codebase. The Python trading application still uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+Aevra offers paper SOL options with Phoenix market data and simulated hedge fills. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
 
 ## Phoenix SOL snapshot
 
@@ -19,6 +19,19 @@ Read `GET http://127.0.0.1:8091/v1/markets/SOL` for the Phoenix SOL perp mark, o
 ### Phoenix options chain
 
 With the gateway and FastAPI running, `GET /api/phoenix/markets/SOL/chain` returns indicative calls and puts at fixed strikes of 70, 75 and 80 USD per SOL. FastAPI resolves the gateway through `PHOENIX_GATEWAY_URL` (default `http://127.0.0.1:8091`). The option model uses the Phoenix oracle price and the baseline SOL volatility surface. The response includes the separate Phoenix perpetual mark, venue timestamp and volatility source. HTTP 503 means a usable snapshot is unavailable.
+
+### Trade a paper SOL option
+
+Use the existing PostgreSQL and Privy setup, install dependencies in the root, frontend and gateway, then run `bun run dev` from the root. Open **Paper trading** on the landing page or go to `/app/paper`. For deployments with `DB_AUTO_CREATE=false`, apply `DATABASE_URL=… .venv/bin/alembic -c db/alembic/alembic.ini upgrade head` before starting FastAPI.
+
+1. Sign in and request a buy quote. Each authenticated paper account starts with 10,000 simulated USDC. The shared operator starts with 1,000,000 simulated USDC.
+2. Review and confirm the ticket. Each contract covers one SOL. The ticket fixes the bid, ask, size and pricing inputs for up to 15 seconds. Retrying the same ticket returns its original receipt even after expiry.
+3. Check the portfolio for entry premium and accrued funding. This paper model holds the hourly funding rate fixed at entry and prorates it by elapsed time. Selling part or all of the lot settles the funding on the closed quantity. Realized P&L equals proceeds less its entry premium and funding.
+4. The operator worker simulates hedges at visible Phoenix bid or ask levels. A transaction records fills and the consumed book slot together. Unfilled size carries forward to a newer snapshot. Slippage measures cost against the best price on the same side. The risk view reprices open option deltas and subtracts filled SOL. Hedge orders are generated on trades. The simulator uses fractional SOL and excludes fees, margin and queue position.
+
+The authenticated API accepts `POST /api/paper/quotes` with `action`, `kind`, `strike` and integer `quantity`. A close also requires the purchase's `position_id`. Execute the returned ticket with `POST /api/paper/quotes/{id}/execute`. Read balances and fills from `GET /api/paper/portfolio`, and marked operator exposure from `GET /api/paper/risk`. Cash fields ending in `_micro` represent millionths of a paper USDC. PostgreSQL stores each cash transfer with a debit and matching credit.
+
+To run the retry, restart, partial-fill and settlement tests, set `PHOENIX_PAPER_TEST_DATABASE_URL` to a test PostgreSQL URL using the `postgresql+asyncpg` driver, then run `.venv/bin/python -m pytest tests/test_phoenix_paper.py`. The tests create and remove their own schema.
 
 ## Imported Perennia application
 
