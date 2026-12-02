@@ -79,7 +79,9 @@ class FundingEvent(Base):
     __tablename__ = "FundingEvent"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=generate_cuid)
-    position_id: Mapped[str] = mapped_column("positionId", String, ForeignKey("OptionPosition.id"), nullable=False)
+    position_id: Mapped[str] = mapped_column(
+        "positionId", String, ForeignKey("OptionPosition.id", ondelete="RESTRICT", onupdate="CASCADE"), nullable=False
+    )
     asset: Mapped[str] = mapped_column(String, nullable=False)
     strike: Mapped[float] = mapped_column("strike", Float, nullable=False)
     option_type: Mapped[str] = mapped_column("optionType", String, nullable=False)
@@ -140,7 +142,9 @@ class OrderFill(Base):
     __tablename__ = "OrderFill"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=generate_cuid)
-    order_id: Mapped[str] = mapped_column("orderId", String, ForeignKey("OptionsOrder.id"), nullable=False)
+    order_id: Mapped[str] = mapped_column(
+        "orderId", String, ForeignKey("OptionsOrder.id", ondelete="RESTRICT", onupdate="CASCADE"), nullable=False
+    )
     position_id: Mapped[Optional[str]] = mapped_column("positionId", String, nullable=True)
     fill_size: Mapped[float] = mapped_column("fillSize", Float, nullable=False)
     fill_price: Mapped[float] = mapped_column("fillPrice", Float, nullable=False)
@@ -180,9 +184,10 @@ class HedgeOrder(Base):
 
 class AccountState(Base):
     __tablename__ = "AccountState"
+    __table_args__ = (Index("AccountState_user_key", "user", unique=True),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=generate_cuid)
-    user: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    user: Mapped[str] = mapped_column(String, nullable=False)
     cash_balance: Mapped[float] = mapped_column("cashBalance", Float, nullable=False, default=0)
     equity: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     initial_margin_required: Mapped[float] = mapped_column("initialMarginRequired", Float, nullable=False, default=0)
@@ -261,16 +266,20 @@ class UserWalletMapping(Base):
     __tablename__ = "UserWalletMapping"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=generate_cuid)
-    privy_user_id: Mapped[str] = mapped_column("privyUserId", String, unique=True, nullable=False)
-    master_wallet: Mapped[str] = mapped_column("masterWallet", String, unique=True, nullable=False)
-    agent_wallet: Mapped[str] = mapped_column("agentWallet", String, unique=True, nullable=False)
-    agent_wallet_privy_id: Mapped[Optional[str]] = mapped_column("agentWalletPrivyId", String, unique=True, nullable=True)
+    privy_user_id: Mapped[str] = mapped_column("privyUserId", String, nullable=False)
+    master_wallet: Mapped[str] = mapped_column("masterWallet", String, nullable=False)
+    agent_wallet: Mapped[str] = mapped_column("agentWallet", String, nullable=False)
+    agent_wallet_privy_id: Mapped[Optional[str]] = mapped_column("agentWalletPrivyId", String, nullable=True)
     created_at: Mapped[datetime] = mapped_column("createdAt", DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column("updatedAt", DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
         Index("UserWalletMapping_masterWallet_idx", "masterWallet"),
         Index("UserWalletMapping_agentWallet_idx", "agentWallet"),
+        Index("UserWalletMapping_privyUserId_key", "privyUserId", unique=True),
+        Index("UserWalletMapping_masterWallet_key", "masterWallet", unique=True),
+        Index("UserWalletMapping_agentWallet_key", "agentWallet", unique=True),
+        Index("UserWalletMapping_agentWalletPrivyId_key", "agentWalletPrivyId", unique=True),
     )
 
 

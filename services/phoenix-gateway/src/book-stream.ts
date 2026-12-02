@@ -4,8 +4,7 @@ import { createBookReader, SnapshotError, validateBook } from "./market-data";
 type Book = ReturnType<typeof validateBook>;
 const maxStreamAgeMs = 5_000;
 
-export function startBookStream(apiUrl: string, now = Date.now) {
-  const ws = createPhoenixWsClient({ url: toWebSocketUrl(apiUrl), connectMode: "lazy" });
+export function startBookStream(apiUrl: string, now = Date.now, ws = createPhoenixWsClient({ url: toWebSocketUrl(apiUrl), connectMode: "lazy" })) {
   const snapshot = createBookReader(apiUrl);
   const controller = new AbortController();
   let latest: { book: Book; timestamp: number } | undefined;

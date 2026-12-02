@@ -1,0 +1,71 @@
+.devnet-desk {
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+  font-family: inherit;
+  color: var(--text-primary, #e8eced);
+}
+.devnet-desk header,
+.devnet-desk label {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.devnet-desk header {
+  justify-content: space-between;
+}
+.devnet-desk h1 {
+  font-size: 2rem;
+  font-weight: 650;
+  margin: 2rem 0 1rem;
+}
+.devnet-desk h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 1rem 0;
+}
+.devnet-desk section {
+  border-top: 1px solid #65777a;
+  margin-top: 1.25rem;
+  padding: 1rem 0;
+}
+.devnet-desk dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.45rem;
+  margin: 1rem 0;
+}
+.devnet-desk dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.devnet-desk button,
+.devnet-desk select,
+.devnet-desk input {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #688780;
+  border-radius: 0.35rem;
+  background: #142822;
+  color: #edf6ef;
+}
+.devnet-desk button {
+  margin: 0.55rem 0.25rem 0.55rem 0;
+  cursor: pointer;
+}
+.devnet-desk button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.devnet-desk a {
+  text-decoration: underline;
+}
+.devnet-desk input {
+  width: 6rem;
+}
+.devnet-desk code {
+  overflow-wrap: anywhere;
+}
+.devnet-desk p {
+  margin: 0.6rem 0;
+}

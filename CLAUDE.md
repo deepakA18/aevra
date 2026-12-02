@@ -17,7 +17,6 @@ make test         # pytest -v
 make lint         # ruff check + mypy on core/
 make fmt          # ruff format
 make demo         # offline pricing/strategy demo (no keys)
-make seed         # connect to Pacifica testnet, approve builder code
 
 # single test
 PYTHONPATH=. uv run --python 3.11 python -m pytest tests/test_everlasting.py -v

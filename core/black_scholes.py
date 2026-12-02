@@ -33,7 +33,7 @@ def _norm_pdf(x: float) -> float:
 
 
 def _norm_cdf(x: float) -> float:
-    return 0.5 * (1.0 + math.erf(x / _SQRT_2))
+    return 0.5 * math.erfc(-x / _SQRT_2)
 
 
 # ── core d1/d2 ──
@@ -183,7 +183,7 @@ def bs_greeks(
 
     if T < MIN_T or sigma < MIN_SIGMA:
         return Greeks(
-            delta=bs_delta(S, K, T, sigma, r, option_type),
+            delta=_python_bs_delta(S, K, T, sigma, r, option_type),
             gamma=0.0,
             theta=0.0,
             vega=0.0,
@@ -310,6 +310,11 @@ def _iv_bisection(
         return None
     return mid
 
+
+# Keep stable Python entry points for cross-checking the native kernels.
+python_bs_price = bs_price
+python_bs_greeks = bs_greeks
+_python_bs_delta = bs_delta
 
 # ── Optional: Rust kernel override (Phase 1 of Rust migration) ──
 # When PERENNIA_USE_RUST_MATH=1, redefine the public functions to delegate

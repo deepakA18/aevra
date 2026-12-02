@@ -3,8 +3,8 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from core.types import OptionType
-from engine.phoenix_pricing import SOL_STRIKES, sol_quote_engine
-from exchange.phoenix_gateway import PhoenixDataError, read_sol_snapshot
+from engine.phoenix_pricing import CONTINUOUS, SOL_STRIKES, sol_quote_engine
+from exchange.venue import SolMarketData, VenueDataError
 
 router = APIRouter()
 
@@ -25,6 +25,7 @@ def _indicative_quotes(spot: float) -> list[dict]:
                     "mid": quote.mid,
                     "delta": quote.greeks.delta,
                     "iv": quote.iv,
+                    "hourly_funding_usdc": quote.funding_rate_hourly,
                 }
             )
     return quotes
@@ -33,9 +34,10 @@ def _indicative_quotes(spot: float) -> list[dict]:
 @router.get("/phoenix/markets/SOL/chain")
 async def sol_chain(request: Request) -> JSONResponse:
     headers = {"Cache-Control": "no-store"}
+    venue: SolMarketData = request.app.state.sol_venue
     try:
-        snapshot = await read_sol_snapshot(request.app.state.phoenix_gateway)
-    except PhoenixDataError as exc:
+        snapshot = await venue.snapshot()
+    except VenueDataError as exc:
         return JSONResponse({"code": str(exc)}, status_code=503, headers=headers)
 
     quotes = await run_in_threadpool(_indicative_quotes, snapshot.oracle_price_usd)
@@ -43,6 +45,7 @@ async def sol_chain(request: Request) -> JSONResponse:
         {
             "market": snapshot.model_dump(),
             "quote_type": "indicative",
+            "model": CONTINUOUS,
             "volatility_source": "baseline_model",
             "quotes": quotes,
         },

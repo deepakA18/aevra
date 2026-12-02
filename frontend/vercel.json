@@ -1,18 +1,6 @@
 {
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://d23auoayywg4ym.cloudfront.net/api/:path*"
-    },
-    {
-      "source": "/ws",
-      "destination": "https://d23auoayywg4ym.cloudfront.net/ws"
-    },
-    {
-      "source": "/ws/:path*",
-      "destination": "https://d23auoayywg4ym.cloudfront.net/ws/:path*"
-    },
-    {
       "source": "/app",
       "destination": "/index.html"
     },

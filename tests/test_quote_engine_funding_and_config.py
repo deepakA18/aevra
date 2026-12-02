@@ -243,17 +243,19 @@ class TestSourceContracts:
         assert "fund_adj" in src
         assert "funding_rate_hourly" in src
 
-    def test_quote_passes_funding_into_spread(self):
-        src = inspect.getsource(QuoteEngine.quote)
-        assert "funding_rate_hourly" in src or "fr" in src
-        # Funding must be computed BEFORE _compute_spread is called.
-        fr_idx = src.find("fr = funding_rate(")
-        spread_idx = src.find("_compute_spread")
-        assert fr_idx > 0 and spread_idx > 0
-        assert fr_idx < spread_idx, (
-            "Funding rate must be computed before the spread call so "
-            "the spread can use it."
-        )
+    def test_quote_passes_funding_into_spread(self, monkeypatch):
+        engine = QuoteEngine(VolSurface(), funding_model=lambda *args: 0.123)
+        observed = []
+        original = engine._compute_spread
+
+        def spread(*args, **kwargs):
+            observed.append(kwargs["funding_rate_hourly"])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(engine, "_compute_spread", spread)
+        quote = engine.quote("SOL", 75, 75, OptionType.CALL)
+        assert observed == [0.123]
+        assert quote.funding_rate_hourly == 0.123
 
     def test_quote_engine_config_is_frozen_dataclass(self):
         """Per-asset config should be a frozen dataclass, not a plain dict

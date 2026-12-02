@@ -47,17 +47,61 @@ from api.routes import (  # noqa: E402
     strategies,
 )
 from db.paper_schema_v1 import metadata as paper_metadata  # noqa: E402
+from db.continuous_funding import metadata as carry_metadata  # noqa: E402
+from db.phoenix_state_v2 import metadata as phoenix_metadata  # noqa: E402
 from db.redis_client import close_redis, init_redis  # noqa: E402
 from db.session import close_engine, get_session_factory, init_engine  # noqa: E402
 from engine.maintenance_engine import run_maintenance_loop  # noqa: E402
 from engine.paper_hedge import hedge_loop as paper_hedge_loop  # noqa: E402
-from exchange.phoenix_gateway import read_sol_book  # noqa: E402
+from exchange.phoenix_gateway import PhoenixMarketData  # noqa: E402
 from exchange.constants import DATA_REST_URL  # noqa: E402
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 SHUTDOWN_TIMEOUT_S = 10
+
+
+@asynccontextmanager
+async def phoenix_runtime(app, run_worker):
+    settings = get_settings()
+    async with httpx.AsyncClient(base_url=settings.PHOENIX_GATEWAY_URL, timeout=7.0) as gateway:
+        venue = app.state.sol_venue = PhoenixMarketData(gateway)
+        app.state.paper_hedge_wakeup = asyncio.Event()
+        worker = None
+        if run_worker:
+            worker = asyncio.create_task(
+                paper_hedge_loop(
+                    get_session_factory(), venue.book,
+                    app.state.paper_hedge_wakeup, venue.snapshot,
+                )
+            )
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
+
+@asynccontextmanager
+async def phoenix_lifespan(app):
+    settings = get_settings()
+    init_engine(settings.DATABASE_URL, schema="public")
+    try:
+        if settings.DB_AUTO_CREATE:
+            async with get_session_factory().begin() as session:
+                conn = await session.connection()
+                # Serialize development DDL when multiple workers start at once.
+                from engine.paper import lock_book
+                await lock_book(session)
+                await conn.run_sync(paper_metadata.create_all)
+                await conn.run_sync(phoenix_metadata.create_all)
+                await conn.run_sync(carry_metadata.create_all)
+        async with phoenix_runtime(app, True):
+            yield
+    finally:
+        await close_engine()
 
 
 def _safe_float(value: Any) -> float | None:
@@ -124,6 +168,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with _eng.begin() as _conn:
             await _conn.run_sync(Base.metadata.create_all)
             await _conn.run_sync(paper_metadata.create_all)
+            await _conn.run_sync(phoenix_metadata.create_all)
+            await _conn.run_sync(carry_metadata.create_all)
             # Seed the InsuranceFund singleton — risk loop reads it every
             # tick. The Alembic migration seeds this row, but create_all
             # only builds tables, so dev DBs would otherwise crash on
@@ -261,20 +307,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     else:
         logger.info("Protocol running. Background tasks disabled.")
 
-    async with httpx.AsyncClient(base_url=settings.PHOENIX_GATEWAY_URL, timeout=7.0) as gateway:
-        app.state.phoenix_gateway = gateway
-        app.state.paper_hedge_wakeup = asyncio.Event()
-        worker = None
-        if comp.enable_background_tasks:
-            worker = asyncio.create_task(paper_hedge_loop(
-                get_session_factory(), lambda: read_sol_book(gateway), app.state.paper_hedge_wakeup
-            ))
-        try:
-            yield
-        finally:
-            if worker:
-                worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+    async with phoenix_runtime(app, comp.enable_background_tasks):
+        yield
 
     # Shutdown with timeout
     logger.info("Shutting down...")
@@ -594,13 +628,13 @@ def _update_vol_halt_state(comp: Components) -> None:
 
 # ── App factory ──
 
-def create_app() -> FastAPI:
+def create_app(*, phoenix_only: bool = False) -> FastAPI:
     settings = get_settings()
 
     app = FastAPI(
-        title="Perennia — Everlasting Options Protocol",
+        title="Aevra everlasting options" if phoenix_only else "Perennia — Everlasting Options Protocol",
         version="0.2.0",
-        lifespan=lifespan,
+        lifespan=phoenix_lifespan if phoenix_only else lifespan,
     )
 
     app.add_middleware(
@@ -666,11 +700,22 @@ def create_app() -> FastAPI:
         )
 
     # Routes (all under /api prefix)
-    app.include_router(auth.router, prefix="/api")
     app.include_router(invite.router, prefix="/api")
-    app.include_router(market.router, prefix="/api")
     app.include_router(phoenix.router, prefix="/api")
     app.include_router(paper.router, prefix="/api")
+    if phoenix_only:
+        from api.routes import capped
+        app.include_router(capped.router, prefix="/api")
+
+        @app.get("/health")
+        async def phoenix_health():
+            from sqlalchemy import text
+            async with get_session_factory()() as db:
+                await db.execute(text("SELECT 1"))
+            return {"service": "aevra", "environment": "paper", "execution_network": "devnet", "status": "ok"}
+        return app
+    app.include_router(auth.router, prefix="/api")
+    app.include_router(market.router, prefix="/api")
     app.include_router(options.router, prefix="/api")
     app.include_router(positions.router, prefix="/api")
     app.include_router(funding.router, prefix="/api")

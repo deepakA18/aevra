@@ -12,7 +12,7 @@ import pytest
 # a clean skip rather than a collection-time ImportError.
 rust = pytest.importorskip("perennia_math", reason="perennia_math wheel not built; run `maturin develop --release -m perennia_math/Cargo.toml`")
 
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from core import black_scholes as py_bs
 from core import everlasting as py_ev
@@ -192,6 +192,7 @@ def test_liquidation_price_short_agreement(s: float, k: float, sig: float, sz: f
 
 
 @given(s=spot, k=strike, t=ttm, sig=sigma, ot=otype)
+@example(s=25789.0, k=147986.0, t=0.5, sig=0.3125, ot="call")
 @settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow], deadline=None)
 def test_implied_vol_round_trip_agreement(s: float, k: float, t: float, sig: float, ot: str):
     """IV inversion via Rust must agree with Python on round-trip recovery."""

@@ -3,7 +3,7 @@ import { useMountEffect } from './hooks/useMountEffect';
 import { ArrowRight, Sun, Moon } from 'lucide-react';
 import { useThemeStore } from './ThemeContext';
 
-const X_URL = 'https://x.com/perennia_fi';
+
 
 /* ── Constants ── */
 const CYAN = '#00e5ff';
@@ -164,9 +164,9 @@ function FadeIn({ children, delay=0, y=20 }: { children:React.ReactNode; delay?:
 /* ── Feature data ── */
 const FEATURES = [
   { Art:InfinityArt, title:'Everlasting Options', desc:'No expiry, no rollovers. Positions persist with continuous funding.' },
-  { Art:SurfaceArt, title:'Real-time Greeks', desc:'Delta, gamma, theta, vega streamed live for precision.' },
-  { Art:ButterflyArt, title:'Multi-Leg Strategies', desc:'One-click verticals, straddles, butterflies, iron condors.' },
-  { Art:ShieldArt, title:'Non-Custodial', desc:'Your keys, your funds.' },
+  { Art:SurfaceArt, title:'Hedge risk', desc:'Compare the operator’s option delta with its simulated Phoenix fills.' },
+  { Art:ButterflyArt, title:'SOL strategies', desc:'Compare the premiums and funding of listed calls and puts.' },
+  { Art:ShieldArt, title:'Paper portfolio', desc:'Review simulated USDC, open positions and settled trades.' },
 ];
 
 /* ═══════════════════════════════════════════════════════
@@ -199,8 +199,8 @@ export default function LandingPage() {
         {/* NAV */}
         <nav style={{ display:'flex', alignItems:'center', padding:'0 32px', height:58, borderBottom:`1px solid ${t.border}`, transition:'border-color 0.4s' }}>
           <a href="/" style={{ display:'flex', alignItems:'center', gap:10, textDecoration:'none' }}>
-            <img src="/logo.svg" alt="Perennia" style={{ width:24, height:24, borderRadius:3 }}/>
-            <span style={{ fontFamily:MONO, fontSize:12, fontWeight:600, letterSpacing:'0.12em', color:t.text, transition:'color 0.4s' }}>PERENNIA</span>
+            <img src="/logo.svg" alt="Aevra" style={{ width:24, height:24, borderRadius:3 }}/>
+            <span style={{ fontFamily:MONO, fontSize:12, fontWeight:600, letterSpacing:'0.12em', color:t.text, transition:'color 0.4s' }}>AEVRA</span>
           </a>
           <div style={{ flex:1 }}/>
           <div className="lp-nav" style={{ display:'flex', alignItems:'center', gap:4 }}>
@@ -211,8 +211,8 @@ export default function LandingPage() {
             }}>
               {mode === 'light' ? <Moon size={14}/> : <Sun size={14}/>}
             </button>
-            <a href="/app/paper" style={{ color: t.ink }}>Paper trading</a>
-            <a href="/app" className="launch-btn" style={{
+            <a href="/app/devnet/protect" style={{ color: t.ink }}>Protect my SOL</a>
+            <a href="/app/devnet" className="launch-btn" style={{
               fontFamily:MONO, fontSize:11, fontWeight:600, letterSpacing:'0.04em',
               padding:'8px 18px', borderRadius:0, textDecoration:'none', marginLeft:4,
               border:`1px solid ${t.ink}`, color:t.ink, background:'transparent', transition:'all 0.3s',
@@ -259,9 +259,9 @@ export default function LandingPage() {
             </FadeIn>
             <FadeIn delay={80}>
               <p style={{ fontSize:'clamp(14px,1.5vw,16px)', color:t.muted, lineHeight:1.7, margin:'0 auto 38px', maxWidth:400, transition:'color 0.4s', textAlign:'center' }}>
-                Trade crypto options with no expiry on Solana.
+                Trade paper SOL calls and puts with no expiry.
                 <br/>
-                Institutional execution.
+                Paper hedges use Phoenix Perps mainnet order-book prices.
               </p>
             </FadeIn>
           </div>
@@ -285,14 +285,14 @@ export default function LandingPage() {
         {/* PROTOCOL */}
         <section style={{ padding:'72px 40px', textAlign:'center' }}>
           <FadeIn>
-            <span style={{ fontFamily:MONO, fontSize:10, color:CYAN, letterSpacing:'0.22em', display:'block', marginBottom:18 }}>PERENNIA</span>
+            <span style={{ fontFamily:MONO, fontSize:10, color:CYAN, letterSpacing:'0.22em', display:'block', marginBottom:18 }}>AEVRA</span>
             <p style={{ fontFamily:SERIF, fontSize:'clamp(15px,1.7vw,18px)', fontWeight:400, fontStyle:'italic', color:t.muted, lineHeight:1.85, margin:'0 auto 32px', maxWidth:520, transition:'color 0.4s' }}>
               Everlasting options give traders long-term options exposure without the effort, risk, or expense of rolling positions.
             </p>
           </FadeIn>
           <FadeIn delay={60}>
             <p style={{ fontSize:14, color:t.dim, lineHeight:1.7, maxWidth:460, margin:'0 auto', transition:'color 0.4s' }}>
-              Since multiple expiries are no longer required, liquidity will be less fragmented.
+              You pay the premium at entry. Funding accrues while you hold the position and settles when you close.
             </p>
           </FadeIn>
         </section>
@@ -330,9 +330,9 @@ export default function LandingPage() {
               Start Trading Now
             </h2>
             <p style={{ fontSize:14, color:t.dim, margin:'0 auto 30px', maxWidth:340, lineHeight:1.6, transition:'color 0.4s' }}>
-              Connect your wallet and trade everlasting options in under 30 seconds.
+              Sign in to open a simulated USDC account on Solana devnet.
             </p>
-            <a href="/app" className="cta-btn" style={{
+            <a href="/app/devnet" className="cta-btn" style={{
               display:'inline-flex', alignItems:'center', gap:8,
               fontFamily:MONO, fontSize:12, fontWeight:600, padding:'12px 32px', borderRadius:0,
               textDecoration:'none', background:t.ink, color:t.bg, transition:'all 0.3s', letterSpacing:'0.03em',
@@ -346,11 +346,11 @@ export default function LandingPage() {
         <footer style={{ borderTop:`1px solid ${t.border}`, padding:'28px 32px', textAlign:'center', transition:'border-color 0.4s' }}>
           <a href="/" style={{ display:'inline-flex', alignItems:'center', gap:8, textDecoration:'none', marginBottom:14 }}>
             <img src="/logo.svg" alt="" style={{ width:16, height:16, opacity:0.5 }}/>
-            <span style={{ fontFamily:MONO, fontSize:10, fontWeight:600, color:t.ghost, letterSpacing:'0.1em', transition:'color 0.4s' }}>PERENNIA</span>
+            <span style={{ fontFamily:MONO, fontSize:10, fontWeight:600, color:t.ghost, letterSpacing:'0.1em', transition:'color 0.4s' }}>AEVRA</span>
           </a>
           <div style={{ display:'flex', justifyContent:'center', gap:18, flexWrap:'wrap' }}>
             {[
-              { label:'X', href:X_URL, external:true },
+              { label:'Perennia source', href:'https://github.com/deepakA18/perennia-local', external:true },
             ].map(l=>(
               <a key={l.label} href={l.href} {...(l.external ? { target:'_blank', rel:'noreferrer' } : {})} className="f-link" style={{
                 fontFamily:MONO, fontSize:10, color:t.footerDim, textDecoration:'none', transition:'color 0.2s', letterSpacing:'0.04em',

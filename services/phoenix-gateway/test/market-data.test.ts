@@ -21,10 +21,10 @@ const venue = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
-    if (!["/v1/market/SOL/stats/latest", "/v1/view/orderbook/SOL"].includes(new URL(request.url).pathname)) {
+    if (!["/v1/market/SOL/stats/latest", "/v1/market/GOLD/stats/latest", "/v1/view/orderbook/SOL"].includes(new URL(request.url).pathname)) {
       return new Response(null, { status: 404 });
     }
-    return upstream;
+    return upstream.clone();
   },
 });
 const handler = createHandler(createSnapshotReader(venue.url.origin, () => now), createBookReader(venue.url.origin));
@@ -70,7 +70,58 @@ test("propagates venue downtime as unavailable", async () => {
   expect((await handler(request)).status).toBe(503);
 });
 
-test("only serves GET requests for SOL", async () => {
+test("only serves GET requests for supported symbols", async () => {
   expect((await handler(new Request(request, { method: "POST" }))).status).toBe(405);
-  expect((await handler(new Request("http://gateway/v1/markets/BTC"))).status).toBe(404);
+  expect((await handler(new Request("http://gateway/v1/markets/UNKNOWN"))).status).toBe(404);
+});
+
+test("readiness reports the observed price timestamp and depth slot", async () => {
+  const ready = createHandler(
+    async () => ({ venue: "phoenix", symbol: "SOL", timestamp_ms: now, oracle_price_usd: 75, mark_price_usd: 75 }),
+    async () => ({symbol: "SOL", slot: 12, bids: [], asks: []}),
+  );
+  const health = new Request("http://gateway/health");
+  expect(await (await ready(health)).json()).toEqual({ venue: "phoenix", symbol: "SOL", timestamp_ms: now, book_slot: 12 });
+  upstream = new Response(null, { status: 503 });
+  expect((await handler(health)).status).toBe(503);
+});
+
+test("mainnet pricing remains available when devnet execution depth is unavailable", async () => {
+  const { SnapshotError } = await import("../src/market-data");
+  const handler = createHandler(createSnapshotReader(venue.url.origin, () => now),
+    createBookReader(venue.url.origin), async () => { throw new SnapshotError("devnet_market_unavailable"); });
+  const snapshot = await handler(request);
+  expect(snapshot.status).toBe(200);
+  expect(snapshot.headers.get("X-Solana-Genesis")).toBe("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d");
+  const response = await handler(new Request("http://gateway/v1/devnet/markets/SOL/book"));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "devnet_market_unavailable" });
+});
+
+test("rejects the public Phoenix API and an RPC serving another cluster", async () => {
+  const { devnetApiUrl, verifyDevnetRpc } = await import("../src/devnet");
+  const { createSolanaRpc } = await import("@solana/kit");
+  expect(() => devnetApiUrl("https://PERP-API.PHOENIX.TRADE./")).toThrow();
+  const methods: string[] = [];
+  const rpc = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    const { id, method } = await request.json();
+    methods.push(method);
+    return Response.json({ jsonrpc: "2.0", id, result: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" });
+  }});
+  try {
+    await expect(verifyDevnetRpc(createSolanaRpc(rpc.url.href))).rejects.toThrow("devnet");
+    expect(methods).toEqual(["getGenesisHash"]);
+  } finally {
+    rpc.stop(true);
+  }
+});
+
+test("secondary markets validate the returned symbol and venue timestamp", async () => {
+  const handler=createHandler(createSnapshotReader(venue.url.origin,()=>now),createBookReader(venue.url.origin),
+    undefined,symbol=>createSnapshotReader(venue.url.origin,()=>now,symbol)());
+  const path=new Request("http://gateway/v1/markets/GOLD");
+  upstream=Response.json({...stats,symbol:"GOLD"});
+  expect((await (await handler(path)).json()).symbol).toBe("GOLD");
+  upstream=Response.json({...stats,symbol:"SOL"});
+  expect((await handler(path)).status).toBe(503);
 });

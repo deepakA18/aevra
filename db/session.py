@@ -28,7 +28,7 @@ _engine = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
-def init_engine(database_url: str) -> None:
+def init_engine(database_url: str, *, schema: str | None = None) -> None:
     """Initialize the async engine. Called once at app startup."""
     global _engine, _session_factory
 
@@ -62,6 +62,9 @@ def init_engine(database_url: str) -> None:
     if ":6432/" in database_url or ":6432?" in database_url:
         connect_args["statement_cache_size"] = 0
         connect_args["prepared_statement_cache_size"] = 0
+
+    if schema is not None:
+        connect_args["server_settings"] = {"search_path": schema}
 
     _engine = create_async_engine(
         database_url,

@@ -61,6 +61,8 @@ perennia_math/target/
 .claude/
 
 # Internal docs / AI-authored plans + specs — not for public repo
-docs/
+/docs/*
+!/docs/PROVENANCE.md
+!/docs/HACKATHON_DELTA.md
 IMPLEMENTATION.md
 /PHOENIX.md

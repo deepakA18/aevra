@@ -1,19 +1,23 @@
 services:
   # ── Service 1: Frontend (Vite + React) ──
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_PRIVY_APP_ID: ${PRIVY_APP_ID:-}
     ports:
       - "3000:3000"
     depends_on:
       backend:
         condition: service_healthy
-    environment:
-      VITE_API_URL: ${VITE_API_URL:-http://backend:8080}
-      VITE_PRIVY_APP_ID: ${PRIVY_APP_ID:-}
 
-  # ── Service 2: Python Backend (FastAPI — THE BRAIN) ──
-  # Postgres and Redis are now external (Azure-hosted). Provide
-  # DATABASE_URL and REDIS_URL via .env or the shell environment.
+  phoenix-gateway:
+    build: ./services/phoenix-gateway
+    environment:
+      PHOENIX_DEVNET_API_URL: ${PHOENIX_DEVNET_API_URL:-}
+      PHOENIX_DEVNET_RPC_URL: ${PHOENIX_DEVNET_RPC_URL:-https://api.devnet.solana.com}
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -21,7 +25,8 @@ services:
     ports:
       - "8080:8080"
     env_file:
-      - .env
+      - path: .env
+        required: false
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
       interval: 10s
@@ -32,15 +37,13 @@ services:
       PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:-postgresql://perennia:perennia@postgres:5432/perennia}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      PACIFICA_API_URL: ${PACIFICA_API_URL:-https://test-api.pacifica.fi/api/v1}
-      PACIFICA_WS_URL: ${PACIFICA_WS_URL:-wss://test-ws.pacifica.fi/ws}
-      PACIFICA_PRIVATE_KEY: ${PACIFICA_PRIVATE_KEY:-}
-      BUILDER_CODE: ${BUILDER_CODE:-EVRLST}
-      SOLANA_RPC_URL: ${SOLANA_RPC_URL:-https://api.devnet.solana.com}
+      PHOENIX_GATEWAY_URL: http://phoenix-gateway:8091
       PRIVY_APP_ID: ${PRIVY_APP_ID:-}
       PRIVY_APP_SECRET: ${PRIVY_APP_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      phoenix-gateway:
+        condition: service_started
       postgres:
         condition: service_healthy
       redis:

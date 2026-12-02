@@ -24,6 +24,8 @@ from core.black_scholes import (
     bs_greeks,
     bs_price,
     intrinsic,
+    python_bs_greeks,
+    python_bs_price,
 )
 from core.types import (
     DEFAULT_FUNDING_PERIOD,
@@ -156,7 +158,7 @@ def funding_payment(
     return payment if is_long else -payment
 
 
-def everlasting_price_and_greeks(
+def python_everlasting_price_and_greeks(
     S: float,
     K: float,
     sigma: float,
@@ -173,8 +175,8 @@ def everlasting_price_and_greeks(
     delta = gamma = theta = vega = rho = 0.0
 
     for w, T in _terms(f, n_terms):
-        price += w * bs_price(S, K, T, sigma, r, option_type)
-        g = bs_greeks(S, K, T, sigma, r, option_type)
+        price += w * python_bs_price(S, K, T, sigma, r, option_type)
+        g = python_bs_greeks(S, K, T, sigma, r, option_type)
         delta += w * g.delta
         gamma += w * g.gamma
         theta += w * g.theta
@@ -182,6 +184,9 @@ def everlasting_price_and_greeks(
         rho += w * g.rho
 
     return price, Greeks(delta=delta, gamma=gamma, theta=theta, vega=vega, rho=rho)
+
+
+everlasting_price_and_greeks = python_everlasting_price_and_greeks
 
 
 def equivalent_dte(f: float = DEFAULT_FUNDING_PERIOD) -> float:

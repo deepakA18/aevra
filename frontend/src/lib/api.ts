@@ -49,6 +49,9 @@ export async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> 
   const res = await fetch(resolveApiUrl(url), { ...opts, headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
+    if (err?.code === 'devnet_market_unavailable' || err?.detail === 'devnet_market_unavailable') {
+      throw new Error('Devnet hedge liquidity is unavailable.');
+    }
     const baseMessage =
       stringifyErrorDetail(err?.detail) ||
       (typeof err?.message === 'string' ? err.message : null) ||

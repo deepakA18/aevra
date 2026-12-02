@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from core.everlasting import everlasting_price_and_greeks, funding_rate
+from core.everlasting import everlasting_price_and_greeks, funding_rate, python_everlasting_price_and_greeks
 from core.margin import compute_position_margin
 from core.types import (
     DEFAULT_FUNDING_PERIOD,
@@ -90,7 +90,9 @@ class QuoteEngine:
         r: float = DEFAULT_RISK_FREE_RATE,
         f: float = DEFAULT_FUNDING_PERIOD,
         get_vol_surface: 'Callable[[str], VolSurface] | None' = None,
+        funding_model=None,
     ):
+        self.funding_model = funding_model
         self.vol_surface = vol_surface
         self._get_vol_surface = get_vol_surface
         self.base_spread_pct = base_spread_pct
@@ -222,8 +224,7 @@ class QuoteEngine:
 
         # Shadow mode: when env var is set AND rust math is active, compute
         # via BOTH impls and log disagreements > 1e-10. Used during staging
-        # soak (spec migration step 2). NOT for production use — module reload
-        # mid-call is fragile; refactor before promoting permanently.
+        # soak without changing the math implementation for concurrent callers.
         _shadow = (
             os.environ.get("PERENNIA_QUOTE_SHADOW") == "1"
             and os.environ.get("PERENNIA_USE_RUST_MATH") == "1"
@@ -235,28 +236,17 @@ class QuoteEngine:
 
         if _shadow:
             try:
-                import importlib
-                from core import everlasting as _ev_module
-
-                _orig_flag = os.environ.pop("PERENNIA_USE_RUST_MATH", None)
-                try:
-                    _py_mod = importlib.reload(_ev_module)
-                    py_price, py_greeks = _py_mod.everlasting_price_and_greeks(
-                        S=spot, K=strike, sigma=sigma, r=self.r, f=self.f,
-                        option_type=option_type,
-                    )
-                finally:
-                    if _orig_flag is not None:
-                        os.environ["PERENNIA_USE_RUST_MATH"] = _orig_flag
-                    importlib.reload(_ev_module)
-
+                py_price, py_greeks = python_everlasting_price_and_greeks(
+                    S=spot, K=strike, sigma=sigma, r=self.r, f=self.f, option_type=option_type,
+                )
                 _diff_p = abs(price - py_price)
                 _diff_d = abs(greeks.delta - py_greeks.delta)
-                if _diff_p > 1e-10 or _diff_d > 1e-10:
+                _diff_theta = abs(greeks.theta - py_greeks.theta)
+                if max(_diff_p, _diff_d, _diff_theta) > 1e-10:
                     logger.warning(
                         "shadow_disagreement asset=%s strike=%s type=%s "
-                        "price_diff=%.3e delta_diff=%.3e rust=%.6f py=%.6f",
-                        asset, strike, option_type.value, _diff_p, _diff_d,
+                        "price_diff=%.3e delta_diff=%.3e theta_diff=%.3e rust=%.6f py=%.6f",
+                        asset, strike, option_type.value, _diff_p, _diff_d, _diff_theta,
                         price, py_price,
                     )
             except Exception as _shadow_exc:
@@ -284,7 +274,8 @@ class QuoteEngine:
         # Funding rate first — feeds into the spread formula via the
         # k_funding term. Computed from the FAIR price (pre-spread) so
         # the spread doesn't loop back on itself.
-        fr = funding_rate(price, spot, strike, option_type)
+        fr = (self.funding_model(price, spot, strike, option_type, greeks)
+              if self.funding_model else funding_rate(price, spot, strike, option_type))
 
         spread_pct = self._compute_spread(
             price, sigma, strike, spot, option_type, asset,
@@ -327,7 +318,7 @@ class QuoteEngine:
             margin_required_long=round(long_margin, 2),
             margin_required_short=round(short_margin, 2),
             margin_required=round(long_margin, 2),  # back-compat alias
-            funding_rate_hourly=round(fr, 4),
+            funding_rate_hourly=round(fr, 4) if round_prices else fr,
         )
 
     def quote_chain(

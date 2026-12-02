@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --prefix-colors \"green,magenta,cyan\" --names \"BACKEND,FRONTEND,PHOENIX\" \"bun run dev:backend\" \"bun run dev:frontend\" \"bun run dev:phoenix\"",
-    "dev:backend": "PYTHONPATH=. .venv/bin/python -m uvicorn api.main:app --reload --host 0.0.0.0 --port 8080",
+    "dev:backend": "PYTHONPATH=. .venv/bin/python -m uvicorn api.phoenix_app:app --reload --host 0.0.0.0 --port 8080",
     "dev:frontend": "cd frontend && bun run dev",
     "dev:phoenix": "cd services/phoenix-gateway && bun start"
   },

@@ -5,9 +5,10 @@
   "engines": { "bun": ">=1.4.4" },
   "scripts": {
     "start": "bun src/server.ts",
+    "pilot": "bun src/pilot-cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@ellipsis-labs/rise": "0.10.0" },
+  "dependencies": { "@ellipsis-labs/rise": "0.10.0", "@solana/kit": "8.6.0" },
   "devDependencies": { "@types/bun": "^1.4.4", "typescript": "^5.9.3" }
 }

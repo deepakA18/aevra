@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react';
+import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { toSolanaWalletConnectors } from '@privy-io/react-auth/solana';
 
@@ -26,6 +27,15 @@ export function PrivyProviderWrapper({ children }: { children: ReactNode }) {
             'phantom',
             'solflare',
           ],
+        },
+        solana: {
+          rpcs: {
+            'solana:devnet': {
+              rpc: createSolanaRpc('https://api.devnet.solana.com'),
+              rpcSubscriptions: createSolanaRpcSubscriptions('wss://api.devnet.solana.com'),
+              blockExplorerUrl: 'https://explorer.solana.com/?cluster=devnet',
+            },
+          },
         },
         externalWallets: {
           // Required for Solana external wallets to connect correctly.

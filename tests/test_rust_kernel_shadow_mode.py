@@ -1,24 +1,33 @@
-"""Shadow mode runs both impls and logs disagreements > 1e-10."""
+"""The quote shadow compares price, delta and continuous funding without global mutation."""
+
 import logging
 import os
-import sys
-
-import pytest
+from dataclasses import replace
 
 from core.types import OptionType
 from core.vol_surface import VolSurface
-from engine.quote_engine import QuoteEngine
+from engine import quote_engine
 
 
 def test_shadow_mode_logs_no_disagreement_for_identical_inputs(monkeypatch, caplog):
     monkeypatch.setenv("PERENNIA_QUOTE_SHADOW", "1")
-    # Module reload so flag is read at construction.
-    for m in list(sys.modules.keys()):
-        if m.startswith("engine.quote_engine"):
-            del sys.modules[m]
-    from engine.quote_engine import QuoteEngine as QE
-    qe = QE(vol_surface=VolSurface())
+    monkeypatch.setenv("PERENNIA_USE_RUST_MATH", "1")
     with caplog.at_level(logging.WARNING, logger="engine.quote_engine"):
-        _ = qe.quote("BTC", 50000.0, 50000.0, OptionType.CALL)
-    # No WARNING-level "shadow disagreement" entries.
-    assert not any("shadow_disagreement" in r.message for r in caplog.records)
+        quote_engine.QuoteEngine(VolSurface()).quote("BTC", 50000.0, 50000.0, OptionType.CALL)
+    assert not any("shadow_" in r.message for r in caplog.records)
+
+
+def test_shadow_detects_hourly_carry_drift_with_kernel_setting_intact(monkeypatch, caplog):
+    monkeypatch.setenv("PERENNIA_QUOTE_SHADOW", "1")
+    monkeypatch.setenv("PERENNIA_USE_RUST_MATH", "1")
+    reference = quote_engine.python_everlasting_price_and_greeks
+
+    def changed_theta(**inputs):
+        assert os.environ["PERENNIA_USE_RUST_MATH"] == "1"
+        price, greeks = reference(**inputs)
+        return price, replace(greeks, theta=greeks.theta + 0.01)
+
+    monkeypatch.setattr(quote_engine, "python_everlasting_price_and_greeks", changed_theta)
+    quote_engine.QuoteEngine(VolSurface()).quote("SOL", 75.0, 75.0, OptionType.PUT)
+    assert "shadow_disagreement" in caplog.text
+    assert "theta_diff=1.000e-02" in caplog.text

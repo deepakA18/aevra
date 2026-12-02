@@ -16,7 +16,7 @@ pub(crate) fn norm_pdf(x: f64) -> f64 {
 
 #[inline]
 pub(crate) fn norm_cdf(x: f64) -> f64 {
-    0.5 * (1.0 + libm::erf(x / SQRT_2))
+    0.5 * libm::erfc(-x / SQRT_2)
 }
 
 /// Black-Scholes `d1`, `d2`, and `sqrt(T)` returned together.

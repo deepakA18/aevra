@@ -13,7 +13,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 
 # Resolve the lockfile into a plain requirements.txt, then pip-install it into a venv
-RUN uv export --frozen --no-dev --no-hashes --format requirements-txt -o /tmp/requirements.txt && \
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes --format requirements-txt -o /tmp/requirements.txt && \
     python -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
 
@@ -39,6 +39,7 @@ COPY engine/   ./engine/
 COPY api/      ./api/
 COPY db/       ./db/
 COPY scripts/  ./scripts/
+COPY programs/aevra-options/devnet.json ./programs/aevra-options/devnet.json
 
 
 RUN useradd -r -s /bin/false -u 10001 appuser && \
@@ -50,4 +51,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
     CMD curl -fsS http://localhost:8080/health || exit 1
 
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "api.phoenix_app:app", "--host", "0.0.0.0", "--port", "8080"]

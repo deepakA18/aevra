@@ -1,0 +1,351 @@
+//! Fully funded, one-underlying-unit option contracts. All amounts use six decimals.
+mod state;
+
+use bytemuck::Zeroable;
+use pinocchio::{
+    cpi::{Seed, Signer},
+    entrypoint,
+    error::ProgramError as Error,
+    sysvars::{clock::Clock, Sysvar},
+    AccountView as A, Address, ProgramResult,
+};
+use pinocchio_token::{
+    instructions::{CloseAccount, TransferChecked},
+    state::{Account, Mint},
+};
+use state::{add, mul, require, Position, Result, Series, State, Vault, FRESH_SECONDS};
+
+entrypoint!(process);
+const ATA_PROGRAM: Address = Address::new_from_array([
+    140, 151, 37, 143, 78, 36, 137, 241, 187, 61, 16, 41, 20, 142, 13, 131, 11, 90, 19, 153, 218,
+    255, 16, 132, 4, 142, 123, 216, 219, 233, 248, 89,
+]);
+
+fn now() -> Result<u64> {
+    Clock::get()?
+        .unix_timestamp
+        .try_into()
+        .map_err(|_| Error::InvalidArgument)
+}
+fn signer(account: &A) -> ProgramResult {
+    require(account.is_signer(), Error::MissingRequiredSignature)
+}
+fn key(account: &A, expected: &[u8; 32]) -> ProgramResult {
+    require(
+        account.address().as_array() == expected,
+        Error::InvalidArgument,
+    )
+}
+fn words<const N: usize>(bytes: &[u8]) -> Result<[u64; N]> {
+    require(bytes.len() == N * 8, Error::InvalidInstructionData)?;
+    let mut out = [0; N];
+    for (word, chunk) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+        *word = u64::from_le_bytes(
+            chunk
+                .try_into()
+                .map_err(|_| Error::InvalidInstructionData)?,
+        );
+    }
+    Ok(out)
+}
+
+fn check_ata(account: &A, owner: &Address, mint: &A) -> Result<u64> {
+    let (ata, _) = Address::find_program_address(
+        &[
+            owner.as_ref(),
+            pinocchio_token::ID.as_ref(),
+            mint.address().as_ref(),
+        ],
+        &ATA_PROGRAM,
+    );
+    let token = Account::from_account_view(account)?;
+    require(
+        *account.address() == ata
+            && token.owner() == owner
+            && token.mint() == mint.address()
+            && token.is_initialized()
+            && !token.is_frozen(),
+        Error::InvalidAccountData,
+    )?;
+    Ok(token.amount())
+}
+
+struct Custody<'a> {
+    seed: &'a Address,
+    authority: &'a A,
+    token: &'a A,
+    bump: [u8; 1],
+    amount: u64,
+}
+impl<'a> Custody<'a> {
+    fn load(
+        program: &Address,
+        seed: &'a Address,
+        authority: &'a A,
+        token: &'a A,
+        mint: &A,
+    ) -> Result<Self> {
+        let (pda, bump) = Address::find_program_address(&[b"custody", seed.as_ref()], program);
+        require(authority.address() == &pda, Error::InvalidSeeds)?;
+        let amount = check_ata(token, &pda, mint)?;
+        let acct = Account::from_account_view(token)?;
+        require(
+            !acct.has_close_authority() && !acct.has_delegate(),
+            Error::InvalidAccountData,
+        )?;
+        Ok(Self {
+            seed,
+            authority,
+            token,
+            bump: [bump],
+            amount,
+        })
+    }
+    fn seeds(&self) -> [Seed<'_>; 3] {
+        [
+            b"custody".into(),
+            self.seed.as_ref().into(),
+            (&self.bump).into(),
+        ]
+    }
+    fn pay(&self, mint: &A, to: &A, amount: u64) -> ProgramResult {
+        TransferChecked::new(self.token, mint, to, self.authority, amount, 6)
+            .invoke_signed(&[Signer::from(&self.seeds())])
+    }
+    fn close(&self, recipient: &A) -> ProgramResult {
+        CloseAccount::new(self.token, recipient, self.authority)
+            .invoke_signed(&[Signer::from(&self.seeds())])
+    }
+}
+
+pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramResult {
+    let (&op, args) = data.split_first().ok_or(Error::InvalidInstructionData)?;
+    match op {
+        0 => {
+            let [vault, maker, mint, publisher] = accounts else {
+                return Err(Error::NotEnoughAccountKeys);
+            };
+            words::<0>(args)?;
+            Vault::fresh(vault, program)?;
+            signer(maker)?;
+            let token = Mint::from_account_view(mint)?;
+            require(
+                token.is_initialized() && token.decimals() == 6 && !token.has_freeze_authority(),
+                Error::InvalidAccountData,
+            )?;
+            Vault {
+                tag: Vault::TAG,
+                maker: maker.address().to_bytes(),
+                mint: mint.address().to_bytes(),
+                publisher: publisher.address().to_bytes(),
+                free_usdc: 0,
+                locked_usdc: 0,
+            }
+            .write(vault)
+        }
+        1 | 2 => {
+            let [vault, maker, mint, wallet, authority, treasury, token_program] = accounts else {
+                return Err(Error::NotEnoughAccountKeys);
+            };
+            let [amount] = words(args)?;
+            require(amount > 0, Error::InvalidArgument)?;
+            let mut v = Vault::read(vault, program)?;
+            signer(maker)?;
+            key(maker, &v.maker)?;
+            key(mint, &v.mint)?;
+            key(token_program, pinocchio_token::ID.as_array())?;
+            check_ata(wallet, maker.address(), mint)?;
+            let money = Custody::load(program, vault.address(), authority, treasury, mint)?;
+            if op == 1 {
+                v.free_usdc = add(v.free_usdc, amount)?;
+                TransferChecked::new(wallet, mint, treasury, maker, amount, 6).invoke()?;
+            } else {
+                v.free_usdc = v
+                    .free_usdc
+                    .checked_sub(amount)
+                    .ok_or(Error::InsufficientFunds)?;
+                money.pay(mint, wallet, amount)?;
+            }
+            v.write(vault)
+        }
+        3 => {
+            let [series, vault, maker] = accounts else {
+                return Err(Error::NotEnoughAccountKeys);
+            };
+            let [asset, strike, cap] = words(args)?;
+            let v = Vault::read(vault, program)?;
+            signer(maker)?;
+            key(maker, &v.maker)?;
+            Series::fresh(series, program)?;
+            require(
+                asset < 10 && strike > 0 && (cap == 0 || cap > strike),
+                Error::InvalidArgument,
+            )?;
+            Series {
+                tag: Series::TAG,
+                vault: vault.address().to_bytes(),
+                asset,
+                strike,
+                cap,
+                ..Series::zeroed()
+            }
+            .write(series)
+        }
+        4 => {
+            let [series, vault, publisher] = accounts else {
+                return Err(Error::NotEnoughAccountKeys);
+            };
+            let [spot, mark, observed] = words(args)?;
+            let v = Vault::read(vault, program)?;
+            let mut s = Series::read(series, program)?;
+            signer(publisher)?;
+            key(vault, &s.vault)?;
+            key(publisher, &v.publisher)?;
+            let time = now()?;
+            require(
+                s.touched == 0
+                    && observed > s.observed
+                    && observed <= time
+                    && time - observed <= FRESH_SECONDS
+                    && mark <= s.maximum(),
+                Error::InvalidArgument,
+            )?;
+            s.accrued = s.index_at(time).to_le_bytes();
+            s.updated_at = time;
+            s.spot = spot;
+            s.mark = mark;
+            s.observed = observed;
+            if s.cap != 0 && spot >= s.cap {
+                s.touched = 1;
+                s.remaining = 0;
+            }
+            s.write(series)
+        }
+        5 => {
+            let [series, vault, maker] = accounts else {
+                return Err(Error::NotEnoughAccountKeys);
+            };
+            let [ask, remaining, expiry] = words(args)?;
+            let mut s = Series::read(series, program)?;
+            let v = Vault::read(vault, program)?;
+            key(vault, &s.vault)?;
+            signer(maker)?;
+            key(maker, &v.maker)?;
+            require(
+                s.touched == 0 && ask <= s.maximum() && expiry >= now()?,
+                Error::InvalidArgument,
+            )?;
+            s.ask = ask;
+            let lock_per_contract = s.maximum() - ask;
+            s.remaining = match v.free_usdc.checked_div(lock_per_contract) {
+                Some(capacity) => remaining.min(capacity),
+                None => remaining, // The buyer supplies the entire escrow.
+            };
+            s.expiry = expiry;
+            s.revision = add(s.revision, 1)?;
+            s.write(series)
+        }
+        6 => open(program, accounts, args),
+        7 => settle(program, accounts, args),
+        _ => Err(Error::InvalidInstructionData),
+    }
+}
+
+fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+    let [vault, series, position, buyer, wallet, mint, va, treasury, pa, escrow, token_program] =
+        accounts
+    else {
+        return Err(Error::NotEnoughAccountKeys);
+    };
+    let [revision, quantity] = words(args)?;
+    let mut v = Vault::read(vault, program)?;
+    let mut s = Series::read(series, program)?;
+    key(vault, &s.vault)?;
+    key(mint, &v.mint)?;
+    key(token_program, pinocchio_token::ID.as_array())?;
+    Position::fresh(position, program)?;
+    signer(buyer)?;
+    require(
+        buyer.address() != position.address(),
+        Error::InvalidArgument,
+    )?;
+    check_ata(wallet, buyer.address(), mint)?;
+    let time = now()?;
+    require(
+        s.touched == 0
+            && s.fresh_price(time)
+            && revision != 0
+            && revision == s.revision
+            && time <= s.expiry
+            && quantity > 0
+            && quantity <= s.remaining,
+        Error::InvalidArgument,
+    )?;
+    let contribution = mul(s.maximum() - s.ask, quantity)?;
+    let premium = mul(s.ask, quantity)?;
+    mul(s.maximum(), quantity)?; // The total must fit into one SPL account.
+    v.free_usdc = v
+        .free_usdc
+        .checked_sub(contribution)
+        .ok_or(Error::InsufficientFunds)?;
+    v.locked_usdc = add(v.locked_usdc, contribution)?;
+    let money = Custody::load(program, vault.address(), va, treasury, mint)?;
+    Custody::load(program, position.address(), pa, escrow, mint)?;
+    money.pay(mint, escrow, contribution)?;
+    TransferChecked::new(wallet, mint, escrow, buyer, premium, 6).invoke()?;
+    let p = Position {
+        tag: Position::TAG,
+        series: series.address().to_bytes(),
+        buyer: buyer.address().to_bytes(),
+        quantity,
+        maker_lock: contribution,
+        entry_index: s.index_at(time).to_le_bytes(),
+    };
+    s.remaining -= quantity;
+    s.write(series)?;
+    v.write(vault)?;
+    p.write(position)
+}
+
+fn settle(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+    let [vault, series, position, buyer, wallet, mint, va, treasury, pa, escrow, token_program] =
+        accounts
+    else {
+        return Err(Error::NotEnoughAccountKeys);
+    };
+    let [minimum_net] = words(args)?;
+    let mut v = Vault::read(vault, program)?;
+    let s = Series::read(series, program)?;
+    let p = Position::read(position, program)?;
+    key(vault, &s.vault)?;
+    key(series, &p.series)?;
+    key(buyer, &p.buyer)?;
+    key(mint, &v.mint)?;
+    key(token_program, pinocchio_token::ID.as_array())?;
+    let time = now()?;
+    if s.touched == 0 {
+        signer(buyer)?;
+        require(s.fresh_price(time), Error::InvalidArgument)?;
+    }
+    check_ata(wallet, buyer.address(), mint)?;
+    Custody::load(program, vault.address(), va, treasury, mint)?;
+    let money = Custody::load(program, position.address(), pa, escrow, mint)?;
+    let gross_reserve = mul(s.maximum(), p.quantity)?;
+    let net = p.net_payout(&s, time)?;
+    require(
+        net >= minimum_net && money.amount >= gross_reserve,
+        Error::InsufficientFunds,
+    )?;
+    money.pay(mint, treasury, gross_reserve - net)?;
+    // Sweep unsolicited tokens to the beneficiary so dust cannot block closing the escrow.
+    money.pay(mint, wallet, money.amount - (gross_reserve - net))?;
+    money.close(buyer)?;
+    v.free_usdc = add(v.free_usdc, gross_reserve - net)?;
+    v.locked_usdc = v
+        .locked_usdc
+        .checked_sub(p.maker_lock)
+        .ok_or(Error::InvalidAccountData)?;
+    v.write(vault)?;
+    buyer.set_lamports(add(buyer.lamports(), position.lamports())?);
+    position.close()
+}

@@ -1,25 +1,22 @@
 """Read the normalized market snapshot from Aevra's internal Phoenix gateway."""
 
 import time
-from typing import Annotated, Literal
+from typing import Literal
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 
-PositiveNumber = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
-BookLevel = tuple[PositiveNumber, PositiveNumber]
+from exchange.devnet import DEVNET_GENESIS
+from exchange.venue import SolMarketSnapshot
+from exchange.venue import SolOrderBook as PhoenixBook
+from exchange.venue import VenueDataError as PhoenixDataError
 
 
-class PhoenixSnapshot(BaseModel):
+PHOENIX_MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+
+
+class PhoenixSnapshot(SolMarketSnapshot):
     venue: Literal["phoenix"]
-    symbol: Literal["SOL"]
-    timestamp_ms: Annotated[int, Field(strict=True, gt=0)]
-    mark_price_usd: PositiveNumber
-    oracle_price_usd: PositiveNumber
-
-
-class PhoenixDataError(Exception):
-    """A public error code suitable for returning to market-data consumers."""
 
 
 async def read_sol_snapshot(client: httpx.AsyncClient) -> PhoenixSnapshot:
@@ -31,6 +28,8 @@ async def read_sol_snapshot(client: httpx.AsyncClient) -> PhoenixSnapshot:
             if code in ("stale_market_data", "invalid_market_data"):
                 raise PhoenixDataError(code)
         response.raise_for_status()
+        if response.headers.get("X-Solana-Genesis") != PHOENIX_MAINNET_GENESIS:
+            raise PhoenixDataError("unexpected_market_network")
         snapshot = PhoenixSnapshot.model_validate_json(response.content)
     except httpx.HTTPError as exc:
         raise PhoenixDataError("venue_unavailable") from exc
@@ -45,17 +44,15 @@ async def read_sol_snapshot(client: httpx.AsyncClient) -> PhoenixSnapshot:
     return snapshot
 
 
-class PhoenixBook(BaseModel):
-    symbol: Literal["SOL"]
-    slot: Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
-    bids: list[BookLevel]
-    asks: list[BookLevel]
-
-
-async def read_sol_book(client: httpx.AsyncClient) -> PhoenixBook:
+async def read_sol_book(client: httpx.AsyncClient, *, execution_depth: bool = False) -> PhoenixBook:
     try:
-        response = await client.get("v1/markets/SOL/book")
+        path = "v1/devnet/markets/SOL/book" if execution_depth else "v1/markets/SOL/book"
+        response = await client.get(path)
+        if execution_depth and response.status_code == 503:
+            raise PhoenixDataError("devnet_market_unavailable")
         response.raise_for_status()
+        if response.headers.get("X-Solana-Genesis") != (DEVNET_GENESIS if execution_depth else PHOENIX_MAINNET_GENESIS):
+            raise PhoenixDataError("unexpected_market_network")
         book = PhoenixBook.model_validate_json(response.content)
     except (httpx.HTTPError, ValueError) as exc:
         raise PhoenixDataError("book_unavailable") from exc
@@ -65,3 +62,15 @@ async def read_sol_book(client: httpx.AsyncClient) -> PhoenixBook:
     if book.bids and book.asks and book.bids[0][0] >= book.asks[0][0]:
         raise PhoenixDataError("invalid_order_book")
     return book
+
+
+class PhoenixMarketData:
+    def __init__(self, client: httpx.AsyncClient, *, execution_depth: bool = False):
+        self.client = client
+        self.execution_depth = execution_depth
+
+    async def snapshot(self) -> PhoenixSnapshot:
+        return await read_sol_snapshot(self.client)
+
+    async def book(self) -> PhoenixBook:
+        return await read_sol_book(self.client, execution_depth=self.execution_depth)

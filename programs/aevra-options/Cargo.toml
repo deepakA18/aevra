@@ -1,0 +1,25 @@
+[package]
+name = "aevra-options"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pinocchio = { version = "=0.11.2", features = ["cpi"] }
+pinocchio-token = "=0.6.0"
+bytemuck = { version = "1.25", features = ["derive"] }
+
+# Native builds derive PDAs locally. The SBF build uses the runtime syscall.
+[target.'cfg(not(target_os = "solana"))'.dependencies]
+solana-address = { version = "=2.9.1", features = ["curve25519"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1

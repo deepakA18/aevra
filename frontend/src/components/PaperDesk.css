@@ -12,6 +12,7 @@
   margin-inline: auto;
 }
 .paper-desk nav {
+  flex-wrap: wrap;
   display: flex;
   gap: 20px;
 }
@@ -89,4 +90,14 @@
 .paper-desk td {
   border-bottom: 1px solid #38423f;
   padding: 7px 10px 7px 0;
+}
+.paper-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 48px;
+  margin-block: 12px;
+}
+.paper-totals dd {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
 }

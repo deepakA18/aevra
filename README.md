@@ -1,6 +1,10 @@
 # Aevra
 
-Aevra offers paper SOL options with Phoenix market data and simulated hedge fills. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps on mainnet**. Signed orders and token transfers are restricted to **Solana devnet**. The paper desk simulates fills using the mainnet book. The private option ledger currently lives in PostgreSQL. The Phoenix perp hedge pilot needs its own devnet deployment and liquidity. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+
+## Trade on Solana devnet
+
+Open `/app/devnet` for the funded options desk. It reads Phoenix references for ten underlyings and settles capped calls and puts in test USDC. The maker must be running for fresh quotes. A browser SOL buy and close and forty trades across all twenty series finalized on public devnet. The standalone paper desk is at `/app/paper`. [Vercel and Railway setup, contract terms and public receipts](programs/aevra-options/DEVNET.md)
 
 ## Phoenix SOL snapshot
 
@@ -14,26 +18,136 @@ bun test
 bun start
 ```
 
-Read `GET http://127.0.0.1:8091/v1/markets/SOL` for the Phoenix SOL perp mark, oracle price, and venue timestamp in milliseconds. Each request fetches a REST snapshot. Missing, invalid, future-dated, or older-than-60-second data produces HTTP 503. Set `PHOENIX_API_URL` for an alternate Phoenix-compatible source and `PHOENIX_GATEWAY_PORT` for a different local port.
+Read `GET http://127.0.0.1:8091/v1/markets/SOL` for the Phoenix SOL perp mark, oracle price, and venue timestamp in milliseconds. The gateway uses the Rise market-stats stream and shares a REST request after five seconds without a fresh update. Missing, invalid, future-dated, or older-than-60-second data produces HTTP 503. Public reads use the official Phoenix API without a wallet or devnet RPC. The private pilot reads executable depth from `/v1/devnet/markets/SOL/book`. Only that route requires `PHOENIX_DEVNET_API_URL` and a verified devnet RPC. The Rise program was absent on public devnet when checked on December 2, 2026. [Phoenix API](https://docs.phoenix.trade/api)
+
+The internal gateway exposes `GET /health` with the source price timestamp and book slot. It returns HTTP 503 if either read fails.
 
 ### Phoenix options chain
 
 With the gateway and FastAPI running, `GET /api/phoenix/markets/SOL/chain` returns indicative calls and puts at fixed strikes of 70, 75 and 80 USD per SOL. FastAPI resolves the gateway through `PHOENIX_GATEWAY_URL` (default `http://127.0.0.1:8091`). The option model uses the Phoenix oracle price and the baseline SOL volatility surface. The response includes the separate Phoenix perpetual mark, venue timestamp and volatility source. HTTP 503 means a usable snapshot is unavailable.
 
+### Devnet everlasting option design
+
+Phoenix Perps supplies the SOL oracle reference, perpetual mark and order book on mainnet. The SOL oracle reference supplies the underlying price for Aevra's payoffs. Aevra derives indicative option prices using a volatility assumption. Phoenix does not quote these option series. Mainnet depth supports paper hedge simulation. A private hedge requires executable liquidity on its own network.
+
+For a fixed-strike put covering one SOL, intrinsic payoff is `max(strike − SOL price, 0)`. Under Paradigm’s design, each full funding period exchanges the option mark less that payoff. With 24 equal hourly fixings per daily period, each fixing exchanges one twenty-fourth of the contemporaneous difference. A negative difference pays the long. The paper values the contract using a rolling basket of expiring options whose weights depend on the funding schedule. Quotes crossing a discrete fixing must account for who earns or owes the payment. The current v3 contract instead accrues model-derived hourly carry from theta. Adopting the paper’s schedule would require a new contract version and pricing tests. Existing lots retain their original terms. [Paradigm, Everlasting Options](https://www.paradigm.xyz/writing/everlasting-options)
+
+Aevra’s Pinocchio program is deployed on Solana devnet. It executes whole-contract capped calls and puts against maker-funded quotes. Each position has a separate test-USDC escrow. The first published call ceiling touch fixes the gross payout and anyone can submit settlement to the buyer. The program trusts the vault’s designated publisher for spot and the bounded option mark. The public devnet acceptance run uses signed synthetic observations. The devnet browser desk prepares wallet transactions for this program. The paper and private pilot screens use their own PostgreSQL ledgers. [Program, settlement terms and verification](programs/aevra-options/README.md)
+
 ### Trade a paper SOL option
 
-Use the existing PostgreSQL and Privy setup, install dependencies in the root, frontend and gateway, then run `bun run dev` from the root. Open **Paper trading** on the landing page or go to `/app/paper`. For deployments with `DB_AUTO_CREATE=false`, apply `DATABASE_URL=… .venv/bin/alembic -c db/alembic/alembic.ini upgrade head` before starting FastAPI.
+Use the existing PostgreSQL and Privy setup, install dependencies in the root, frontend and gateway, then run `bun run dev` from the root. Open **Launch app** or go to `/app/paper`. The release entry point is `api.phoenix_app:app`. For deployments with `DB_AUTO_CREATE=false`, apply `DATABASE_URL=… .venv/bin/alembic -c db/alembic/alembic.ini upgrade head` before starting FastAPI.
 
 1. Sign in and request a buy quote. Each authenticated paper account starts with 10,000 simulated USDC. The shared operator starts with 1,000,000 simulated USDC.
 2. Review and confirm the ticket. Each contract covers one SOL. The ticket fixes the bid, ask, size and pricing inputs for up to 15 seconds. Retrying the same ticket returns its original receipt even after expiry.
-3. Check the portfolio for entry premium and accrued funding. This paper model holds the hourly funding rate fixed at entry and prorates it by elapsed time. Selling part or all of the lot settles the funding on the closed quantity. Realized P&L equals proceeds less its entry premium and funding.
-4. The operator worker simulates hedges at visible Phoenix bid or ask levels. A transaction records fills and the consumed book slot together. Unfilled size carries forward to a newer snapshot. Slippage measures cost against the best price on the same side. The risk view reprices open option deltas and subtracts filled SOL. Hedge orders are generated on trades. The simulator uses fractional SOL and excludes fees, margin and queue position.
+3. Check the portfolio for entry premium and accrued funding. New lots accrue the cost of continuously maintaining the quoted portfolio of Black–Scholes tenors. Under the quoted volatility and interest rate, hourly carry in USDC per contract equals the negative of the portfolio’s hourly calendar theta. This rate uses the same pricing inputs and Greeks as the option mark. The index prorates the latest observed rate until the next observation, including through feed outages. Earlier indexed lots retain their half mark-minus-intrinsic hourly rate on a separate index. The oldest lots retain their fixed entry rate. Selling part or all of the lot settles the funding on the closed quantity. Realized P&L equals proceeds less its entry premium and funding.
+4. The operator worker simulates hedges at visible Phoenix bid or ask levels. A transaction records fills and the consumed book slot together. Unfilled size carries forward to a newer snapshot. Slippage measures cost against the best price on the same side. The risk view reprices open option deltas and subtracts filled SOL. Trades create initial hedge intents. The worker also reprices aggregate exposure and journals additional fills for delta drift. The simulator uses fractional SOL and excludes venue fees, on-chain perp margin and queue position. New buys check delta against visible depth within 50 basis points and estimated operator short-option margin against its simulated cash.
 
 The authenticated API accepts `POST /api/paper/quotes` with `action`, `kind`, `strike` and integer `quantity`. A close also requires the purchase's `position_id`. Execute the returned ticket with `POST /api/paper/quotes/{id}/execute`. Read balances and fills from `GET /api/paper/portfolio`, and marked operator exposure from `GET /api/paper/risk`. Cash fields ending in `_micro` represent millionths of a paper USDC. PostgreSQL stores each cash transfer with a debit and matching credit.
 
 The gateway shares one Phoenix SOL order-book subscription across hedge reads. During startup or after five seconds without a fresh venue update, concurrent reads share a REST snapshot request. A successful trade commit wakes the local hedge worker. Each worker also scans PostgreSQL at startup and every five seconds while idle to recover pending and partial fills.
 
 To run the retry, restart, partial-fill and settlement tests, set `PHOENIX_PAPER_TEST_DATABASE_URL` to a test PostgreSQL URL using the `postgresql+asyncpg` driver, then run `.venv/bin/python -m pytest tests/test_phoenix_paper.py`. The tests create and remove their own schema.
+
+### Account and risk views
+
+- `/app/protect` sizes a paper put in whole SOL contracts.
+- `/app/paper/portfolio` shows cash, lots at indicative bids, signed ledger transfers and trade history. It includes funding accrued on the remaining contracts.
+- `/app/paper/risk` reports aggregate short option inventory, the hedge target, filled SOL and residual risk. The rebalancing journal includes the book slot used for each fill.
+- `/app/paper/analysis` compares hypothetical option legs, the bid/ask crossing cost, delta and projected funding at current rates.
+- `GET /api/paper/ledger` pages signed customer cash movements using `before`. `GET /api/paper/events` resumes after a durable event ID. Trade and fill notifications are committed with the underlying changes. Both endpoints use the verified Privy identity.
+
+Customers hold simulated options and USDC on the PostgreSQL ledger. Signing in proves account identity. Paper trading never transfers wallet SOL or deposits USDC into a Phoenix account. The inherited Pacifica deposit, withdrawal, wallet-registration and order routes are excluded from the Aevra release API.
+
+### Operator hedge pilot
+
+The operator pilot runs as a separate process. It can follow aggregate delta from the private option ledger or process an explicitly queued SOL hedge. The public desk uses simulated balances. The private pilot trades against deposited cash. Phoenix holds the operator's devnet perp collateral in a separately provisioned trader subaccount. The pilot can place a price-limited, full-size immediate-or-cancel order and read account state. Funding the account, moving customer assets, and custody withdrawals are separate operations.
+
+The pilot starts only with explicit configuration. Use the same `PHOENIX_DEVNET_API_URL` as the private execution-depth route. Prefix each setting in the table with `PHOENIX_PILOT_`. Use a migrated PostgreSQL database for the journal. All replicas managing the same subaccount must share that journal. Reserve the subaccount for this writer.
+
+| Setting | Value |
+| --- | --- |
+| `ENABLED` | `true` activates the operator process |
+| `RPC_URL`, `GENESIS_HASH` | Devnet RPC URL. The optional genesis setting must equal `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`. |
+| `AUTHORITY`, `PDA_INDEX`, `SUBACCOUNT_INDEX` | Provisioned Phoenix owner and selected account indexes |
+| `SIGNER`, `SIGNER_SOCKET` | Public key of the position authority and absolute path to its sign-only Unix socket |
+| `DATABASE_URL` | Operator journal connection, using a PostgreSQL URL supported by Bun |
+| `MAX_ORDER_SOL` | Defaults to 0.25 SOL in any single hedge |
+| `MAX_NET_SOL` | Defaults to 1 SOL absolute net after a fill |
+| `MAX_COLLATERAL_USDC` | Defaults to 160 USDC held in the dedicated Phoenix subaccount |
+| `SLIPPAGE_BPS` | Defaults to 10 basis points from the observed SOL oracle. Use the same value in the private API. |
+
+The December 1, 2026 calibration used eight distinct Phoenix book slots between 18:19:00 and 18:19:17 UTC. The oracle ranged from $73.17 to $73.19, the quoted spread was about 1.37 bps, and the greatest adverse distance from the oracle to either best quote was 8.20 bps. Across these snapshots, the thinner side still showed at least 505.85 SOL within 10 bps of the oracle. The 0.25 SOL order is 25 venue lots and less than 0.05% of that minimum. The 10 bps limit leaves roughly one $0.01 tick beyond the largest sampled deviation. The market listed a 3.5 bps base taker fee, separate from the price limit. Short-lived displayed liquidity cannot guarantee a fill. [SOL market settings](https://perp-api.phoenix.trade/v1/view/exchange/market/SOL) · [Phoenix order book](https://perp-api.phoenix.trade/v1/view/orderbook/SOL) · [Oracle and mark](https://perp-api.phoenix.trade/v1/market/SOL/stats/latest)
+
+One SOL matches a single option contract’s maximum absolute delta. In 2,161 consecutive closed hourly SOL candles ending December 1 at 18:00 UTC, the highest trade was $125.01 and the largest within-hour high-to-low ratio was 1.0616. A 25% allowance above that observed high gives $156.26, rounded up to a 160 USDC Phoenix cap. Risk-increasing hedge orders must also fit within effective collateral at approximately one-times notional. The separate 250 USDC custody cap is an operator loss-budget choice. An illustrative allocation is 200 USDC operator capital and 50 USDC customer deposits. The cap limits deposited backing, while the operator also bears option settlement and unpaid funding. Explicit environment settings override these defaults. [Phoenix hourly SOL candles](https://perp-api.phoenix.trade/v1/candles/SOL?timeframe=1h&limit=2161)
+
+The gateway simulates one Phoenix SOL market order against the configured cluster before requesting its signature. The signer accepts `POST /sign-phoenix-order` over the Unix socket, with `scope`, order `id`, `side`, `quantity`, signer public key and `message_base64`. It returns a detached Ed25519 `signature_base64`. Provision a signer that authorizes only the approved venue program, instruction, trader account, size and fee payer, and never broadcasts. Private keys stay with that service.
+
+From `services/phoenix-gateway`, `bun run pilot risk` reads venue margin and positions. `bun run pilot queue UUID buy|sell SOL` records an operator instruction. `bun run pilot work` reconciles outstanding instructions, and `bun run pilot status UUID` returns the recorded signature and fills. An unsigned queued instruction can be cancelled with `bun run pilot cancel UUID`.
+
+The worker commits signed bytes before broadcast. Retries submit identical bytes. Success requires both Solana finality and matching indexed taker fills for the selected trader, signature, slot and size. An ambiguous or expired signature reserves the account until authoritative evidence arrives. Replacing the UUID while an outcome is unknown cannot create a second order.
+
+### Private option book
+
+The public paper desk runs at `api.phoenix_app:app`. A separately deployed `api.pilot_app:app` serves approved Privy users at `/api/pilot`. Its PostgreSQL schema is `phoenix_pilot_book`. Customer and operator cash both start at zero. A verified, finalized USDC deposit credits the named account. Option sales transfer premiums to the operator, which pays close proceeds from its ledger balance. Each customer has a dedicated Privy server wallet for deposits. A separate operator-funded Privy wallet supplies withdrawal liquidity. The operator separately supplies Phoenix perp collateral. The paper ledger cannot produce a pilot hedge target.
+
+Apply Alembic through revision `20261201_0007` before starting the private processes. The API and gateway must point to the same database. Give the public application a database role without access to the private schema or order journal. Use the same genesis, authority, PDA and subaccount configuration for both private processes. The book binds to that account on first startup. Configure the private API with the following settings in addition to the existing Privy verification keys and `PHOENIX_GATEWAY_URL`.
+
+| Setting | Meaning |
+| --- | --- |
+| `PHOENIX_PILOT_BOOK_ENABLED` | Set to `true` to start the private API |
+| `PHOENIX_PILOT_BOOK_DATABASE_URL` | SQLAlchemy PostgreSQL connection for the private book |
+| `PHOENIX_PILOT_USERS` | Comma-separated verified Privy subject IDs admitted to this pilot |
+| `PHOENIX_PILOT_BOOK_CAP_MICRO` | Defaults to 250,000,000 micro-USDC (250 USDC outstanding across the operator and customers) |
+| `PHOENIX_PILOT_CUSTODY` | Set to `privy` for the Privy deployment. The attestation fixture uses `attested`. The ledger binds to its first custody mode. |
+
+Run `bun run pilot follow-book` with the pilot settings above to continuously size hedges from aggregate marked option delta and the observed SOL position. `bun run pilot sync-book` samples venue risk and queues at most one order. Both round toward zero in Phoenix base lots and apply the order and net limits. A superseded queued target is cancelled before signing. A confirmed fill must be reflected in a subsequent trader snapshot before the worker sizes another order. New buys require a recent healthy venue observation, customer cash, operator margin, executable depth and room within the maximum directional SOL exposure of the outstanding contracts. The worker reprices the book after a close and reduces its hedge accordingly.
+
+Build the private frontend with `VITE_PHOENIX_PILOT=true` and the pilot Privy app ID. Serve the private API under the same origin at `/api/pilot`. Under `/app/pilot`, use the ticket, `protect`, `analysis`, `portfolio` and `risk` screens. Protect requests a single put. Strategy analysis prices hypothetical legs. The portfolio accepts a withdrawal reservation and shows its custodian status.
+
+#### Privy deposits and operator payouts
+
+The API uses the configured Solana RPC and its expected genesis hash to verify deposits. Run the separate custody worker with `python -m engine.privy_payouts run`. It creates one Solana server wallet per allowlisted Privy subject and binds each address in PostgreSQL. The operator supplies a separate payout wallet and keeps it funded with USDC for withdrawals and SOL for fees and recipient token accounts. Customer deposit balances stay at their receiving addresses. The worker does not sweep them. The operator must maintain payout liquidity independently of option-book equity.
+
+The worker uses the following settings in addition to the private book configuration.
+
+| Setting | Value |
+| --- | --- |
+| `PHOENIX_PILOT_USDC_MINT` | Accepted six-decimal test USDC mint on devnet |
+| `PHOENIX_PILOT_PAYOUT_WALLET_ID` | Dedicated operator payout wallet in the private Privy app |
+| `PHOENIX_PILOT_CUSTODY_OWNER_ID` | Server-controlled Privy owner quorum for custody wallets |
+| `PHOENIX_PILOT_PAYOUT_AUTH_KEYS` | Secret JSON array of base64 DER authorization keys for Privy transaction signing |
+| `PRIVY_APP_ID`, `PRIVY_APP_SECRET` | Private app credentials supplied to the worker |
+
+The portfolio displays the customer’s deposit address, accepted mint, and network. After sending USDC, the customer submits the transaction signature. The API verifies one external SPL transfer and matches source and destination balance changes at finalized commitment. Replaying a deposit signature credits it once. To credit operator capital transferred from an external wallet to the payout wallet, use `python -m engine.privy_payouts credit-operator SIGNATURE`. Confirm the accepted USDC mint against the issuer’s list when provisioning. [Circle USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses)
+
+Payouts use the reserved amount and destination, embed the withdrawal UUID in the transaction and simulate before requesting a Privy signature. The worker verifies the signed message, commits its bytes, then broadcasts. An RPC timeout leaves the reservation in place. Only a finalized successful transaction settles it. A finalized execution error returns the reservation to the customer. An expired signature without a conclusive history entry stays reserved for reconciliation. The API process requires neither the Privy app secret nor the payout authorization keys. [Privy wallet authorization](https://docs.privy.io/security/wallet-infrastructure/policy-and-controls)
+
+#### Attestation fixture
+
+In attested mode, `PHOENIX_PILOT_CUSTODIAN_PUBLIC_KEY` holds the base64 raw Ed25519 verification key. The service accepts an envelope containing `receipt` and `signature_base64`. The custodian signs the UTF-8 bytes of the receipt encoded as compact JSON with sorted keys and ASCII escapes. Use whole integer micro-USDC. The scope is `genesis/authority/PDA_index/subaccount_index`.
+
+- Submit a finalized deposit to `POST /api/pilot/custody/deposits`. The receipt fields are `type=settled_deposit`, `asset=USDC`, `scope`, a unique `receipt_id`, `amount_micro`, and `account` (`operator` or `customer/<Privy subject>`). The custodian verifies the actual mint, amount, network and beneficiary before attesting. Replaying a receipt credits it once.
+- An authenticated customer reserves cash with `POST /api/pilot/withdrawals` using a `withdrawal_id` UUID, `destination`, and `amount_micro`. A provider adapter reads the reserved rows in `phoenix_pilot_book.withdrawal`, pays the registered destination using the withdrawal ID as its idempotency key, and reconciles ambiguous transfers before issuing a final result.
+- The custodian sends `POST /api/pilot/custody/withdrawal-results` with `type=withdrawal_result`, `asset=USDC`, `scope`, `account`, the original request fields, `outcome` (`paid` or definitively `failed`) and a unique transfer `reference`. Paid receipts settle reserved cash. Definitive failure releases it back to the account. Customers can read their result with `GET /api/pilot/withdrawals/{id}`.
+
+When accrued funding exceeds cash, the portfolio reports the shortfall and the ledger restricts purchases and withdrawals. A close can settle using the lot’s proceeds and available cash. On a fresh SOL mark, if cash and the bid value of all remaining options together are exhausted by funding, the worker closes every remaining lot in one transaction. The operator absorbs unpaid funding beyond those proceeds and cash. A manual close of the final lot applies the same limit. Each close records its bid, the net funding charged and a separate double-entry credit for any funding the operator absorbed. The hedge target updates with the close. Customer losses are limited to the funded balance.
+
+The private pilot is scoped to devnet test USDC, devnet SOL and a dedicated devnet Phoenix subaccount.
+
+### Reproduce the execution checks
+
+1. Apply the Alembic migrations to a **test** PostgreSQL database. Set `PHOENIX_PAPER_TEST_DATABASE_URL` for pytest (asyncpg URL) and `PHOENIX_PILOT_TEST_DATABASE_URL` for Bun (PostgreSQL URL).
+2. Run `.venv/bin/python -m pytest tests/test_phoenix_chain.py tests/test_phoenix_paper.py` from the root. For new lots, a numerical test integrates discounted future sale proceeds less funding over fractional holding periods under a fixed implied volatility. The older hourly-fixing contract has its own continuation-value check. The suite also verifies balanced transfers, funding-index replay, depth limits, partial fills, and owner-scoped history.
+3. Run `bun test` and `bun run typecheck` from the gateway directory. The journal regression recreates a database client after a lost RPC reply.
+4. With the Solana test validator installed, run the command below from the root. Supply Phoenix Eternal and Ember SBF binaries matching the installed SDK fixture. Public executables can be read with `solana program dump` using the program addresses in Rise's `test-fixtures/default-localnet.json`. Use a disposable PostgreSQL instance whose test role can create databases. The script creates and removes an isolated database and validator, emulates the devnet genesis response on loopback, supplies a fixture signer and custodian, and buys and closes an option. It verifies a capped 0.25 SOL opening hedge, delayed indexing and the matching closing hedge. The stock local book is about 33 bps from its oracle on each side. The harness checks that the 10 bps pilot band rejects this book, then uses an explicit fixture-only 80 bps band for the execution demonstration. [Phoenix local integration testing](https://docs.phoenix.trade/sdk/litesvm-testing)
+
+```sh
+.venv/bin/python scripts/verify_phoenix_pilot.py \
+  --privy-custody \
+  --phoenix-program /path/to/phoenix-eternal.so \
+  --ember-program /path/to/ember.so
+```
 
 ## Imported Perennia application
 
@@ -78,7 +192,7 @@ $$\text{funding} = \frac{\overline{\text{mark}} - \text{payoff}(S)}{24} \quad \t
 
 $$\text{payoff}_{\text{call}} = \max(S - K,\; 0) \qquad \text{payoff}_{\text{put}} = \max(K - S,\; 0)$$
 
-Longs pay, shorts receive. Capped at ±4 %/hr.
+In the imported Perennia engine, a positive rate transfers cash from longs to shorts. The absolute hourly cap per contract is the strike multiplied by `MAX_FUNDING_RATE_BPS_PER_HOUR / 10000`. Aevra paper lots use the indexed funding model described above.
 
 ### Vol Surface
 
@@ -409,7 +523,6 @@ cd frontend && npm run dev   # Vite dev server on :3000
 |---------|-------------|
 | `make dev` | Start backend with hot reload |
 | `make demo` | Offline demo — pricing, greeks, multi-leg strategies |
-| `make seed` | Seed Pacifica testnet — connect, check account, approve builder code |
 | `make test` | Run pytest suite |
 | `make lint` | `ruff check` + `mypy` |
 | `make fmt` | Auto-format with `ruff` |
@@ -427,14 +540,14 @@ Perennia uses Privy for both user authentication and wallet infrastructure, foll
 │  MASTER WALLET  (Privy embedded, user-owned, Solana)     │
 │  • Created on first login (email / social / web3)        │
 │  • User retains full custody — server never holds key    │
-│  • Used for: USDC deposits, withdrawals,                 │
-│              builder code approval (one-time)            │
+│  • Signs deposits to the customer’s agent wallet         │
+│  • Default destination for withdrawals                   │
 ├──────────────────────────────────────────────────────────┤
 │  AGENT WALLET  (Privy server wallet, server-controlled)  │
-│  • Created by backend via @privy-io/node SDK             │
+│  • Created by the backend through the Privy wallet API   │
 │  • Registered as Pacifica agent_wallet for the master    │
-│  • Used for: signing delta-hedge perp orders only        │
-│  • Policy-restricted: cannot transfer or withdraw        │
+│  • Holds the customer’s deposited SPL collateral         │
+│  • Signs withdrawals requested by the backend            │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -450,7 +563,7 @@ Every signed request to Pacifica carries both wallet identities:
 }
 ```
 
-The **agent signs** but all positions, margin, and PnL settle against the **master's account**. The user never loses custody. The server never touches the master key.
+For delegated Pacifica orders, the agent signs for the master’s venue account. Perennia’s separate collateral route sends deposits to the customer’s agent wallet. The backend verifies the configured token mint and credits its PostgreSQL ledger once per deposit signature. For a withdrawal the backend checks the available balance and asks Privy to transfer tokens from that agent wallet to the destination. The default destination is the registered master wallet. [Collateral routes](api/routes/collateral.py) and [transfer implementation](exchange/vault.py).
 
 ### Per-User Onboarding Flow
 
@@ -458,7 +571,7 @@ The **agent signs** but all positions, margin, and PnL settle against the **mast
 1. User logs in via Privy (email / social / existing wallet)
    └─ Privy creates embedded Solana wallet  →  MASTER wallet
 
-2. Backend calls Privy Node SDK to create a server wallet
+2. Backend calls the Privy wallet API to create a server wallet
    └─ Privy returns agent wallet ID + pubkey  →  AGENT wallet
 
 3. Backend stores:  privy_user_id → master_pubkey + agent_wallet_id
@@ -521,7 +634,7 @@ signature_b58 = base58.b58encode(response.signature).decode()
 ### Security Properties
 
 - The master wallet private key is **never sent to the server**. Privy holds it in a distributed MPC system accessible only to the user.
-- The agent wallet is server-controlled but **policy-restricted** to `signMessage` only — it cannot initiate transfers, withdrawals, or any on-chain transaction outside Pacifica order signing.
+- The collateral withdrawal path requires the agent wallet to allow `signAndSendTransaction`. The repository does not record which signing policies were deployed in a particular Privy account.
 - JWT verification uses ES256 with Privy's PEM public key (`PRIVY_JWT_VERIFICATION_KEY`) — validated on every authenticated API request.
 
 ---

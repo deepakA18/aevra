@@ -26,6 +26,7 @@ dependencies = [
 
     # auth
     "cryptography>=43.0.0",
+    "privy-client>=0.11.0",
 
     # database
     "sqlalchemy[asyncio]>=2.0.30",
