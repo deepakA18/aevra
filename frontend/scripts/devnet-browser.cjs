@@ -147,8 +147,12 @@ const key = Keypair.fromSecretKey(
       .getByRole("button", { name: "Connect Devnet acceptance" })
       .click();
     await page.waitForFunction(
-      () =>
-        /Open contracts [1-9].*Target hedge -/.test(document.body.textContent),
+      () => {
+        const match = document.body.textContent.match(
+          /Open contracts [1-9]\d* · Maker option delta ([^ ]+) SOL/,
+        );
+        return Number(match?.[1]) > 0;
+      },
       null,
       { timeout: 60000 },
     );

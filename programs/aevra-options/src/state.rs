@@ -110,6 +110,9 @@ impl Series {
     pub fn fresh_price(&self, now: u64) -> bool {
         self.observed > 0 && self.observed <= now && now - self.observed <= FRESH_SECONDS
     }
+    pub fn above_close_value(&self, ask: u64) -> bool {
+        ask > self.mark.max(self.intrinsic(self.spot))
+    }
 }
 
 #[repr(C)]

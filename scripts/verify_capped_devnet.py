@@ -269,8 +269,8 @@ def run(payer_file, resume=None):
         submit(
             name + "-quote",
             [
-                c.observe(s, publisher.pubkey(), 150 * USDC, 12 * USDC, timestamp),
-                c.quote(s, maker.pubkey(), 12 * USDC, 1, timestamp + 300),
+                c.observe(s, publisher.pubkey(), 150 * USDC, 11 * USDC, timestamp),
+                c.quote(s, maker.pubkey(), 12 * USDC, 1, timestamp + 60),
             ],
             publisher,
             maker,

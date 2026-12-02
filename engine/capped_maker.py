@@ -24,9 +24,22 @@ from spl.token.instructions import (
 )
 from spl.token.instructions import get_associated_token_address as ata
 
-from engine.capped_pricing import bounded_mark, realized_volatility
+from engine.capped_pricing import (
+    RETURN_HOURS,
+    bounded_mark,
+    candle_window,
+    model_volatility,
+    realized_volatility,
+)
 from exchange.capped_market import PROGRAM, Market, devnet_rpc, manifest_path
-from exchange.capped_options import ASSETS, SERIES_SPACE, USDC, VAULT_SPACE, CappedOptions
+from exchange.capped_options import (
+    ASSETS,
+    SERIES_SPACE,
+    USDC,
+    VAULT_SPACE,
+    CappedOptions,
+    quote_capacity,
+)
 from exchange.devnet import DEVNET_GENESIS
 from exchange.phoenix_gateway import PHOENIX_MAINNET_GENESIS
 
@@ -101,14 +114,28 @@ def phoenix(symbol):
     return spot, snap["timestamp_ms"] // 1000
 
 
-def volatility(symbol):
+def volatility(symbol, as_of):
+    start, end = candle_window(as_of)
     r = httpx.get(
         f"https://perp-api.phoenix.trade/v1/candles/{symbol}",
-        params={"timeframe": "1h", "limit": 73},
+        params={
+            "timeframe": "1h",
+            "startTime": start,
+            "endTime": end - 1,
+            "limit": RETURN_HOURS + 1,
+        },
         timeout=10,
     )
     r.raise_for_status()
-    return realized_volatility(r.json(), int(time.time()))
+    return model_volatility(symbol, realized_volatility(r.json(), as_of))
+
+
+def cached_model_volatility(symbol, observed, cache):
+    # Anchor both workers to the fixing's UTC quarter-hour, including across restarts.
+    epoch = observed // 900 * 900
+    if symbol not in cache or cache[symbol][0] != epoch:
+        cache[symbol] = (epoch, volatility(symbol, epoch))
+    return cache[symbol][1]
 
 
 def init(args):
@@ -220,6 +247,26 @@ def settle_touched(m, payer, rows, positions):
             log.exception("Settlement deferred for %s", p.address)
 
 
+def inventory_quote(mark, maximum, delta, book_delta, held):
+    """Price an entry by its effect on absolute book delta, measured in underlying units."""
+    size = max(0, UNIT_SIZE - held)
+    if mark >= maximum:
+        return maximum, 0
+    spread_bps = 100
+    if book_delta and delta:
+        change = abs(book_delta + delta) - abs(book_delta)
+        if change < 0:
+            # One standing ask can fill in lots. Discount only the risk-reducing lots.
+            for n in range(2, size + 1):
+                if abs(book_delta + n * delta) >= abs(book_delta + (n - 1) * delta):
+                    size = n - 1
+                    break
+        weight = min(1.0, abs(book_delta) / UNIT_SIZE)
+        spread_bps += round((75 if change < 0 else 400) * weight * max(-1.0, min(1.0, change)))
+    ask = (mark * (10000 + spread_bps) + 9999) // 10000
+    return min(maximum, max(1, ask)), size
+
+
 def tick(m, payer, maker, publisher, cache, symbols):
     now, free, _, rows = m.snapshot()
     positions = m.positions()
@@ -234,35 +281,47 @@ def tick(m, payer, maker, publisher, cache, symbols):
             tick_rows = [s for s in rows if s.symbol == symbol]
             if not any(not s.touched for s in tick_rows):
                 continue
-            if symbol not in cache or time.time() >= cache[symbol][0]:
-                cache[symbol] = (time.time() + 900, volatility(symbol))
-            sigma = cache[symbol][1]
             spot, observed = phoenix(symbol)
+            if now > observed + 60:
+                continue
             # Do not submit an observation ahead of the cluster clock.
             if observed > int(time.time()) - 1:
                 time.sleep(1)
+            live = [s for s in tick_rows if not s.touched]
+            needs_model = [s for s in live if not s.cap or spot < s.cap]
+            values = {s.address: (s.maximum, 0.0) for s in live if s.cap and spot >= s.cap}
+            if needs_model:
+                try:
+                    sigma = cached_model_volatility(symbol, observed, cache)
+                    modeled = {
+                        s.address: bounded_mark(spot, s.strike, s.cap, sigma) for s in needs_model
+                    }
+                    values.update(modeled)
+                except (httpx.HTTPError, ArithmeticError, ValueError, KeyError, TypeError) as exc:
+                    log.warning("%s model inputs unavailable: %s", symbol, exc)
+                    # Only terminal fixings can proceed without the whole book's model deltas.
+            book_delta = sum(held[address] * delta for address, (_, delta) in values.items())
             ixs = []
             for s in tick_rows:
-                if s.touched or observed <= s.observed:
+                if s.address not in values or observed < s.observed:
                     continue
-                mark, _ = bounded_mark(spot, s.strike, s.cap, sigma)
+                mark, delta = values[s.address]
                 key = Pubkey.from_string(s.address)
-                ixs.append(m.client.observe(key, publisher.pubkey(), spot, mark, observed))
+                if observed > s.observed:
+                    ixs.append(m.client.observe(key, publisher.pubkey(), spot, mark, observed))
+                elif s.spot != spot:
+                    continue
+                else:
+                    mark = max(s.mark, s.intrinsic())
                 if not s.cap or spot < s.cap:
-                    # Price inventory risk as outstanding maker collateral grows relative to free cash.
-                    utilization = held[s.address] * s.maximum / max(1, free)
-                    spread = 0.01 + min(0.04, utilization / 10)
-                    ask = min(s.maximum, max(1, round(mark * (1 + spread))))
-                    size = max(0, UNIT_SIZE - held[s.address])
-                    # Preserve the signed quote revision while its short-lived terms remain usable.
-                    # Refresh once its price moves 1%, its size changes or 15 seconds remain.
-                    lock = s.maximum - ask
-                    capacity = min(size, free // lock) if lock else size
+                    ask, size = inventory_quote(mark, s.maximum, delta, book_delta, held[s.address])
+                    capacity = quote_capacity(s.strike, s.cap, ask, free, size)
                     if (
                         s.revision
-                        and s.expiry - observed > 15
+                        and (s.expiry - max(now, observed) > 15 or s.expiry == observed + 60)
                         and s.remaining == capacity
-                        and abs(s.ask - ask) <= max(1, s.ask // 100)
+                        and (not capacity or s.ask > mark)
+                        and abs(s.ask - ask) <= s.ask // 2000
                     ):
                         continue
                     ixs.append(
@@ -275,7 +334,11 @@ def tick(m, payer, maker, publisher, cache, symbols):
                         )
                     )
             if ixs:
-                signers = [publisher] + ([maker] if any(ix.data[0] == 5 for ix in ixs) else [])
+                signers = [
+                    signer
+                    for tag, signer in ((4, publisher), (5, maker))
+                    if any(ix.data[0] == tag for ix in ixs)
+                ]
                 results[symbol] = send(m.rpc, payer, ixs, *signers)
         except Exception as exc:
             log.warning("%s unavailable: %s", symbol, exc)

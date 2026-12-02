@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.capped_risk import targets
 from db.session import get_session_factory
-from engine.capped_maker import volatility
+from engine.capped_maker import cached_model_volatility
 from engine.capped_pricing import Position, Series, bounded_mark
 from exchange.capped_market import PROGRAM, owned
 
@@ -68,12 +68,11 @@ def inventory(m, cache):
             row["target"] = None
             continue
         try:
-            if s.symbol not in cache or cache[s.symbol][0] < time.time():
-                cache[s.symbol] = (time.time() + 900, volatility(s.symbol))
-            _, delta = bounded_mark(s.spot, s.strike, s.cap, cache[s.symbol][1])
+            sigma = cached_model_volatility(s.symbol, s.observed, cache)
+            _, delta = bounded_mark(s.spot, s.strike, s.cap, sigma)
             # Maker sold the option. The signed long delta is its required underlying hedge.
             row["target"] += Decimal(str(round(q * delta, 9)))
-        except (ValueError, ArithmeticError, httpx.HTTPError):
+        except (ValueError, ArithmeticError, KeyError, TypeError, httpx.HTTPError):
             row["target"] = None
     return list(rows.values())
 

@@ -7,7 +7,14 @@ from dataclasses import dataclass
 
 from solders.pubkey import Pubkey
 
-from exchange.capped_options import ASSETS
+from exchange.capped_options import ASSETS, quote_capacity
+
+HOUR_MS = 3_600_000
+RETURN_HOURS = 72
+VRP_MULTIPLIER = 1.15
+VRP_SPREAD = 0.02  # Two annualized volatility points.
+SOL_VOL_FLOOR = 0.40
+DEFAULT_VOL_FLOOR = 0.35
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,16 @@ class Series:
             if self.touched
             else self.accrued + elapsed * max(0, self.mark - self.intrinsic())
         )
+
+    def capacity(self, now, free):
+        if (
+            self.touched
+            or self.revision == 0
+            or not 0 < self.observed <= now <= min(self.expiry, self.observed + 60)
+            or self.ask <= max(self.mark, self.intrinsic())
+        ):
+            return 0
+        return quote_capacity(self.strike, self.cap, self.ask, free, self.remaining)
 
     def proceeds(self, quantity, entry_index, now):
         gross = quantity * (self.maximum if self.touched else max(self.mark, self.intrinsic()))
@@ -114,22 +131,41 @@ def bounded_mark(spot, strike, cap, sigma):
     ), delta
 
 
+def candle_window(as_of):
+    """Half-open range of hourly candle start timestamps, in milliseconds."""
+    end = as_of * 1000 // HOUR_MS * HOUR_MS
+    return end - (RETURN_HOURS + 1) * HOUR_MS, end
+
+
 def realized_volatility(candles, now):
-    """Annualize hourly mark returns, excluding incomplete hours and overnight gaps."""
-    hour = 3_600_000
-    closes = {
-        int(row["time"]): float(row["markClose"])
-        for row in candles
-        if int(row["time"]) + hour <= now * 1000 and float(row["markClose"]) > 0
-    }
-    if not closes or now * 1000 - max(closes) > 3 * hour:
+    """Annualized sample deviation of elapsed-time-normalized Phoenix mark returns."""
+    start, end = candle_window(now)
+    closes = {}
+    for row in candles:
+        t = row["time"]
+        if not start <= t < end or row.get("markClose") is None:
+            continue
+        price = float(row["markClose"])
+        if t % HOUR_MS or not math.isfinite(price) or price <= 0:
+            raise ValueError("Invalid hourly mark candle")
+        if t in closes and price != closes[t]:
+            raise ValueError("Conflicting hourly mark candles")
+        closes[t] = price
+    if not closes or now * 1000 - max(closes) >= 3 * HOUR_MS:
         raise ValueError("Stale volatility history")
+    ordered = sorted(closes.items())
     returns = [
-        math.log(value / closes[t - hour]) for t, value in closes.items() if t - hour in closes
+        (math.log(price) - math.log(previous)) / math.sqrt((t - previous_t) / HOUR_MS)
+        for (previous_t, previous), (t, price) in zip(ordered, ordered[1:])
     ]
     if len(returns) < 12:
         raise ValueError("Insufficient hourly history")
-    sigma = statistics.stdev(returns) * math.sqrt(24 * 365)
-    if not math.isfinite(sigma) or sigma <= 0:
-        raise ValueError("Unusable realized volatility")
-    return sigma
+    return statistics.stdev(returns) * math.sqrt(24 * 365)
+
+
+def model_volatility(symbol, realized):
+    """Devnet pricing policy. All inputs and outputs are annualized fractions."""
+    if symbol not in ASSETS or not math.isfinite(realized) or realized < 0:
+        raise ValueError("Invalid model volatility input")
+    floor = SOL_VOL_FLOOR if symbol == "SOL" else DEFAULT_VOL_FLOOR
+    return max(floor, VRP_MULTIPLIER * realized + VRP_SPREAD)

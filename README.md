@@ -1,6 +1,6 @@
 # Aevra
 
-Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps on mainnet**. Signed orders and token transfers are restricted to **Solana devnet**. The paper desk simulates fills using the mainnet book. The private option ledger currently lives in PostgreSQL. The Phoenix perp hedge pilot needs its own devnet deployment and liquidity. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps on mainnet**. Signed orders and token transfers are restricted to **Solana devnet**. The paper desk simulates fills using the mainnet book. The private option ledger currently lives in PostgreSQL. The funded devnet desk adjusts entry asks to the maker’s net option delta per underlying. Each position escrows its maximum payout in test USDC. Running the separate perp hedge pilot requires a compatible venue and liquidity. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
 
 ## Trade on Solana devnet
 

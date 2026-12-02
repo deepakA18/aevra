@@ -16,6 +16,9 @@ use pinocchio_token::{
 use state::{add, mul, require, Position, Result, Series, State, Vault, FRESH_SECONDS};
 
 entrypoint!(process);
+const STALE_OBSERVATION: Error = Error::Custom(6000);
+const EXPIRED_QUOTE: Error = Error::Custom(6001);
+const ASK_BELOW_FLOOR: Error = Error::Custom(6002);
 const ATA_PROGRAM: Address = Address::new_from_array([
     140, 151, 37, 143, 78, 36, 137, 241, 187, 61, 16, 41, 20, 142, 13, 131, 11, 90, 19, 153, 218,
     255, 16, 132, 4, 142, 123, 216, 219, 233, 248, 89,
@@ -203,13 +206,15 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             key(publisher, &v.publisher)?;
             let time = now()?;
             require(
-                s.touched == 0
-                    && observed > s.observed
-                    && observed <= time
-                    && time - observed <= FRESH_SECONDS
-                    && mark <= s.maximum(),
+                observed <= time && time - observed <= FRESH_SECONDS,
+                STALE_OBSERVATION,
+            )?;
+            require(
+                s.touched == 0 && observed > s.observed && mark <= s.maximum(),
                 Error::InvalidArgument,
             )?;
+            // Bound legacy standing quotes before replacing their original source timestamp.
+            s.expiry = s.expiry.min(s.observed.saturating_add(FRESH_SECONDS));
             s.accrued = s.index_at(time).to_le_bytes();
             s.updated_at = time;
             s.spot = spot;
@@ -231,17 +236,18 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             key(vault, &s.vault)?;
             signer(maker)?;
             key(maker, &v.maker)?;
-            require(
-                s.touched == 0 && ask <= s.maximum() && expiry >= now()?,
-                Error::InvalidArgument,
-            )?;
+            let time = now()?;
+            require(s.fresh_price(time), STALE_OBSERVATION)?;
+            require(expiry >= time, EXPIRED_QUOTE)?;
+            require(remaining == 0 || s.above_close_value(ask), ASK_BELOW_FLOOR)?;
+            require(s.touched == 0 && ask <= s.maximum(), Error::InvalidArgument)?;
             s.ask = ask;
             let lock_per_contract = s.maximum() - ask;
             s.remaining = match v.free_usdc.checked_div(lock_per_contract) {
                 Some(capacity) => remaining.min(capacity),
                 None => remaining, // The buyer supplies the entire escrow.
             };
-            s.expiry = expiry;
+            s.expiry = expiry.min(s.observed.saturating_add(FRESH_SECONDS));
             s.revision = add(s.revision, 1)?;
             s.write(series)
         }
@@ -271,12 +277,13 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
     )?;
     check_ata(wallet, buyer.address(), mint)?;
     let time = now()?;
+    require(s.fresh_price(time), STALE_OBSERVATION)?;
+    require(time <= s.expiry, EXPIRED_QUOTE)?;
+    require(s.above_close_value(s.ask), ASK_BELOW_FLOOR)?;
     require(
         s.touched == 0
-            && s.fresh_price(time)
             && revision != 0
             && revision == s.revision
-            && time <= s.expiry
             && quantity > 0
             && quantity <= s.remaining,
         Error::InvalidArgument,
@@ -325,7 +332,7 @@ fn settle(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
     let time = now()?;
     if s.touched == 0 {
         signer(buyer)?;
-        require(s.fresh_price(time), Error::InvalidArgument)?;
+        require(s.fresh_price(time), STALE_OBSERVATION)?;
     }
     check_ata(wallet, buyer.address(), mint)?;
     Custody::load(program, vault.address(), va, treasury, mint)?;

@@ -1,5 +1,6 @@
 """Execute the release SBF and classic SPL Token programs inside LiteSVM."""
 
+import os
 import struct
 from pathlib import Path
 
@@ -38,10 +39,14 @@ class Market:
         self.vm = LiteSVM()
         self.program = Pubkey.new_unique()
         self.vm.add_program_from_file(
-            self.program, Path(__file__).resolve().parents[1] / "target/deploy/aevra_options.so"
+            self.program,
+            Path(os.environ["AEVRA_TEST_SBF"])
+            if "AEVRA_TEST_SBF" in os.environ
+            else Path(__file__).resolve().parents[1] / "target/deploy/aevra_options.so",
         )
         self.payer, self.maker, self.publisher, self.buyer = (Keypair() for _ in range(4))
         self.vm.airdrop(self.payer.pubkey(), 10**10)
+        self.vm.airdrop(self.buyer.pubkey(), 10**9)
         self.time(1000)
         mint, vault = Keypair(), Keypair()
         self.c = CappedOptions(self.program, vault.pubkey(), mint.pubkey())
@@ -86,10 +91,10 @@ class Market:
     def time(self, seconds):
         self.vm.set_clock(Clock(seconds, 0, 0, 0, seconds))
 
-    def allocate(self, signer, space, owner=None):
+    def allocate(self, signer, space, owner=None, funder=None):
         return create_account(
             CreateAccountParams(
-                from_pubkey=self.payer.pubkey(),
+                from_pubkey=(funder or self.payer).pubkey(),
                 to_pubkey=signer.pubkey(),
                 lamports=self.vm.minimum_balance_for_rent_exemption(space),
                 space=space,
@@ -100,16 +105,18 @@ class Market:
     def wallet(self, signer):
         return ata(signer.pubkey(), self.c.mint)
 
-    def make_ata(self, owner):
-        return create_associated_token_account(self.payer.pubkey(), owner, self.c.mint)
+    def make_ata(self, owner, funder=None):
+        return create_associated_token_account((funder or self.payer).pubkey(), owner, self.c.mint)
 
-    def send(self, ixs, *signers, fail=False):
+    def send(self, ixs, *signers, fail=False, error=None):
         self.vm.expire_blockhash()
         tx = Transaction.new_signed_with_payer(
             ixs, self.payer.pubkey(), [self.payer, *signers], self.vm.latest_blockhash()
         )
         result = self.vm.send_transaction(tx)
         assert isinstance(result, FailedTransactionMetadata) == fail, str(result)
+        if error is not None:
+            assert result.err().err.code == error
 
     def tokens(self, key):
         account = self.vm.get_account(key)
@@ -143,18 +150,19 @@ class Market:
     def quote(self, s, premium=12, size=3, expiry=1200):
         self.send([self.c.quote(s, self.maker.pubkey(), premium * USDC, size, expiry)], self.maker)
 
-    def open(self, s, qty=1, rev=1, fail=False):
+    def open(self, s, qty=1, rev=1, fail=False, error=None):
         pos = Keypair()
         authority, escrow = self.c.custody(pos.pubkey())
         self.send(
             [
-                self.allocate(pos, POSITION_SPACE),
-                self.make_ata(authority),
+                self.allocate(pos, POSITION_SPACE, funder=self.buyer),
+                self.make_ata(authority, self.buyer),
                 self.c.open(s, pos.pubkey(), self.buyer.pubkey(), rev, qty),
             ],
             pos,
             self.buyer,
             fail=fail,
+            error=error,
         )
         if fail:
             assert self.vm.get_account(pos.pubkey()) is None and self.vm.get_account(escrow) is None
@@ -166,10 +174,74 @@ def market():
     return Market()
 
 
+def test_inventory_moves_entry_quotes_without_changing_mark_or_using_hedges(market, monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from engine import capped_maker
+    from engine.capped_pricing import HOUR_MS, Position, Series, bounded_mark
+
+    m = market
+    now = 100 * 3600
+    m.time(now)
+    m.send([m.c.move_capital(m.maker.pubkey(), 1000 * USDC)], m.maker)
+    call, put, other = m.series(), m.series(put=True), m.series(symbol="ETH")
+    positions = []
+
+    def series(key):
+        return Series.decode(key, m.vm.get_account(key).data, m.c.vault)
+
+    desk = SimpleNamespace(
+        client=m.c,
+        rpc=m.vm,
+        snapshot=lambda: (now, *m.balances(), [series(key) for key in (call, put, other)]),
+        positions=lambda: [Position.decode(key, m.vm.get_account(key).data) for key in positions],
+    )
+    monkeypatch.setattr(capped_maker, "phoenix", lambda symbol: (150 * USDC, now))
+    candles = [{"time": h * HOUR_MS, "markClose": 150} for h in range(27, 100)]
+    monkeypatch.setattr(
+        capped_maker.httpx,
+        "get",
+        lambda url, **kwargs: httpx.Response(200, json=candles, request=httpx.Request("GET", url)),
+    )
+    monkeypatch.setattr(
+        capped_maker, "send", lambda rpc, payer, ixs, *signers: m.send(ixs, *signers)
+    )
+    cache = {}
+
+    def tick():
+        return capped_maker.tick(desk, m.payer, m.maker, m.publisher, cache, ["SOL", "ETH"])
+
+    assert set(tick()) == {"SOL", "ETH"}
+    initial_call, initial_put, initial_other = map(series, (call, put, other))
+    for row in (initial_call, initial_put, initial_other):
+        expected, _ = bounded_mark(
+            row.spot, row.strike, row.cap, 0.40 if row.symbol == "SOL" else 0.35
+        )
+        assert row.mark == expected
+        assert row.index(now + 10) - row.index(now) == 10 * (expected - row.intrinsic())
+    position, escrow = m.open(call)
+    positions.append(position)
+    assert set(tick()) == {"SOL"}  # Same oracle fixing. Only the maker signs the revised quotes.
+    assert series(call).ask > initial_call.ask
+    assert initial_put.mark <= series(put).ask < initial_put.ask
+    assert series(put).remaining == 1
+    assert series(other) == initial_other
+    assert (series(call).mark, series(put).mark) == (initial_call.mark, initial_put.mark)
+    assert m.tokens(escrow) == 150 * USDC
+    cash = m.tokens(m.wallet(m.buyer))
+    m.send([m.c.close(call, position, m.buyer.pubkey())], m.buyer)
+    assert m.tokens(m.wallet(m.buyer)) == cash + initial_call.mark
+    positions.clear()
+    assert set(tick()) == {"SOL"}
+    assert (series(call).ask, series(put).ask) == (initial_call.ask, initial_put.ask)
+
+
 def test_ceiling_pays_from_segregated_cash_even_after_publisher_stops(market):
     m = market
     s = m.series()
-    m.observe(s, 150, 12)
+    m.observe(s, 150, 11)
     m.quote(s)
     p, escrow = m.open(s)
     assert m.tokens(escrow) == 150 * USDC
@@ -177,7 +249,7 @@ def test_ceiling_pays_from_segregated_cash_even_after_publisher_stops(market):
     m.send([m.c.move_capital(m.maker.pubkey(), 62 * USDC + 1, withdraw=True)], m.maker, fail=True)
     m.open(s, fail=True)
     other = m.series(put=True, symbol="BTC")
-    m.observe(other, 150, 12)
+    m.observe(other, 150, 11)
     m.quote(other)
     m.open(other, fail=True)
     m.send([m.c.close(s, p, m.buyer.pubkey(), keeper=True)], fail=True)
@@ -193,8 +265,11 @@ def test_ceiling_pays_from_segregated_cash_even_after_publisher_stops(market):
     m.open(s, fail=True)
     m.send([m.c.close(s, p, m.maker.pubkey(), keeper=True)], fail=True)
     before = m.tokens(m.wallet(m.buyer))
+    buyer_lamports = m.vm.get_balance(m.buyer.pubkey())
+    rent = m.vm.get_balance(p) + m.vm.get_balance(escrow)
     m.send([m.c.close(s, p, m.buyer.pubkey(), keeper=True)])
-    funding = 12 * USDC * 60 // 86400
+    assert m.vm.get_balance(m.buyer.pubkey()) == buyer_lamports + rent
+    funding = 11 * USDC * 60 // 86400
     assert m.tokens(m.wallet(m.buyer)) - before == 150 * USDC - funding
     assert (projected_net, projected_fee) == (m.tokens(m.wallet(m.buyer)) - before, funding)
     assert m.balances() == (62 * USDC + funding, 0)
@@ -238,7 +313,7 @@ def test_zero_lock_and_invalid_quote(market):
 def test_open_rechecks_cash_after_quote_and_rejects_atomically(market):
     m = market
     s = m.series()
-    m.observe(s, 150, 12)
+    m.observe(s, 150, 11)
     m.quote(s, size=1)
     m.send([m.c.move_capital(m.maker.pubkey(), 62 * USDC + 1, withdraw=True)], m.maker)
     before = m.tokens(m.wallet(m.buyer))
@@ -253,8 +328,8 @@ def test_observation_authority_expiry_and_funding_limited_to_proceeds(market):
     m = market
     s = m.series(put=True)
     m.send([m.c.observe(s, m.maker.pubkey(), 150 * USDC, 150 * USDC, 1000)], m.maker, fail=True)
-    m.observe(s, 150, 150)
-    m.observe(s, 150, 150, fail=True)
+    m.observe(s, 150, 11)
+    m.observe(s, 150, 11, fail=True)
     m.quote(s, expiry=1000)
     m.time(1001)
     m.open(s, fail=True)
@@ -270,7 +345,7 @@ def test_observation_authority_expiry_and_funding_limited_to_proceeds(market):
 def test_mint_binding_and_exact_ceiling(market):
     m = market
     s = m.series()
-    m.observe(s, 150, 12)
+    m.observe(s, 150, 11)
     m.quote(s)
     p, escrow = m.open(s)
     other_mint = CappedOptions(m.program, m.c.vault, Pubkey.new_unique())
@@ -290,7 +365,7 @@ def test_keeper_recovers_touched_call_after_feed_stops(market, monkeypatch):
 
     m = market
     s = m.series()
-    m.observe(s, 150, 12)
+    m.observe(s, 150, 11)
     m.quote(s)
     p, escrow = m.open(s)
     m.observe(s, 300, 150, 1010)
@@ -306,3 +381,181 @@ def test_keeper_recovers_touched_call_after_feed_stops(market, monkeypatch):
     view = SimpleNamespace(rpc=m.vm, client=m.c)
     assert list(capped_maker.settle_touched(view, m.payer, [row], [position])) == ["settled"]
     assert m.vm.get_account(escrow) is None and m.vm.get_account(p) is None
+
+
+def test_source_clock_quote_deadline_and_recovery(market):
+    from engine.capped_pricing import Series
+
+    m = market
+    s = m.series()
+    m.observe(s, 150, 10)
+    m.quote(s, expiry=1700)
+
+    def read():
+        return Series.decode(s, m.vm.get_account(s).data, m.c.vault)
+
+    original = read()
+    assert original.expiry == 1060
+    assert original.capacity(999, 200 * USDC) == 0
+    m.time(1060)
+    p, escrow = m.open(s)
+    # At +61 a delayed update and an update ahead of devnet Clock both fail closed.
+    m.time(1061)
+    for source in (1000, 1062):
+        m.send(
+            [m.c.observe(s, m.publisher.pubkey(), 150 * USDC, 10 * USDC, source)],
+            m.publisher,
+            fail=True,
+            error=6000,
+        )
+    m.open(s, fail=True, error=6000)
+    m.send([m.c.close(s, p, m.buyer.pubkey())], m.buyer, fail=True, error=6000)
+    assert m.tokens(escrow) == 150 * USDC
+    # Freshness returns for closing. New data cannot extend the old standing quote.
+    m.observe(s, 150, 10, 1661)
+    assert read().expiry == original.expiry and read().accrued == 10 * USDC * 60
+    m.open(s, fail=True, error=6001)
+    m.send([m.c.close(s, p, m.buyer.pubkey())], m.buyer)
+    m.quote(s, expiry=1721)
+    m.open(s, rev=2)
+
+
+@pytest.mark.parametrize("spot,mark", [(150, 12), (164, 9)])
+def test_entry_floor_tracks_current_close_value(market, spot, mark):
+    from engine.capped_pricing import Series
+
+    m = market
+    s = m.series()
+    m.observe(s, 150, 10)
+    m.quote(s)
+    m.observe(s, spot, mark, 1001)
+    row = Series.decode(s, m.vm.get_account(s).data, m.c.vault)
+    assert row.capacity(1001, 200 * USDC) == 0
+    m.open(s, fail=True, error=6002)
+    gross = max(row.mark, row.intrinsic())
+    m.send([m.c.quote(s, m.maker.pubkey(), gross, 1, 1061)], m.maker, fail=True, error=6002)
+    m.send([m.c.quote(s, m.maker.pubkey(), gross + 1, 1, 1061)], m.maker)
+    before = m.tokens(m.wallet(m.buyer))
+    p, _ = m.open(s, rev=2)
+    m.send([m.c.close(s, p, m.buyer.pubkey())], m.buyer)
+    assert m.tokens(m.wallet(m.buyer)) == before - 1
+
+
+def test_put_redemption_near_zero_remains_owner_initiated(market):
+    m = market
+    s = m.series(put=True)
+    m.observe(s, 150, 0)
+    m.quote(s)
+    p, escrow = m.open(s)
+    # One micro-USDC is a positive oracle price, even though the low price rounds
+    # to zero when displayed in cents.
+    gross = 150 * USDC - 1
+    m.time(1010)
+    m.send([m.c.observe(s, m.publisher.pubkey(), 1, gross, 1010)], m.publisher)
+    m.send([m.c.close(s, p, m.buyer.pubkey(), keeper=True)], fail=True)
+    before = m.tokens(m.wallet(m.buyer))
+    m.send([m.c.close(s, p, m.buyer.pubkey(), gross)], m.buyer)
+    assert m.tokens(m.wallet(m.buyer)) - before == gross
+    assert m.vm.get_account(escrow) is None
+
+
+def test_five_days_funding_escrow_and_zero_net(market):
+    from engine.capped_pricing import Position, Series
+
+    m = market
+    s = m.series()
+    m.send([m.c.move_capital(m.maker.pubkey(), 200 * USDC)], m.maker)
+    m.observe(s, 150, 6)
+    m.quote(s, premium=7, size=2)
+    p1, escrow1 = m.open(s)
+    p2, escrow2 = m.open(s)
+    # Valid 60-second observations across five whole 24-hour funding periods.
+    for minute in range(1, 5 * 1440 + 1):
+        m.observe(s, 150, 6, 1000 + minute * 60)
+        if minute % 1440 == 0:
+            assert m.balances() == (114 * USDC, 286 * USDC)
+            assert m.tokens(escrow1) == m.tokens(escrow2) == 150 * USDC
+    end = 1000 + 5 * 86400
+    row = Series.decode(s, m.vm.get_account(s).data, m.c.vault)
+    pos = Position.decode(p1, m.vm.get_account(p1).data)
+    assert row.accrued - pos.entry_index == 30 * USDC * 86400
+    assert row.proceeds(1, pos.entry_index, end) == (0, 6 * USDC)
+    cash = m.tokens(m.wallet(m.buyer))
+    m.send([m.c.close(s, p1, m.buyer.pubkey())], m.buyer)
+    assert m.tokens(m.wallet(m.buyer)) == cash and m.balances() == (264 * USDC, 143 * USDC)
+    assert m.tokens(escrow2) == 150 * USDC
+    # The other position remains open. A cap touch freezes the fee already earned.
+    m.observe(s, 305, 150, end + 1)
+    m.time(end + 86400)
+    net = 150 * USDC - (30 * USDC + 6 * USDC // 86400)
+    m.send([m.c.close(s, p2, m.buyer.pubkey(), minimum_net=net, keeper=True)])
+    assert m.tokens(m.wallet(m.buyer)) == cash + net
+    assert m.balances() == (414 * USDC - net, 0)
+    assert all(m.vm.get_account(k) is None for k in (p1, p2, escrow1, escrow2))
+
+
+def test_same_slot_fills_zero_free_and_exact_rent_return(market):
+    m = market
+    a, b = m.series(), m.series(put=True)
+    for series in (a, b):
+        m.observe(series, 150, 45)
+        m.quote(series, premium=50, size=3)
+    lamports = m.vm.get_balance(m.buyer.pubkey())
+    p1, e1 = m.open(a)
+    p2, e2 = m.open(a)
+    assert m.vm.get_clock().slot == 1000
+    assert m.balances() == (0, 200 * USDC)
+    buyer_cash = m.tokens(m.wallet(m.buyer))
+    m.open(a, fail=True)
+    m.open(b, fail=True)
+    assert m.tokens(m.wallet(m.buyer)) == buyer_cash
+    assert m.tokens(e1) == m.tokens(e2) == 150 * USDC
+    treasury = m.c.custody(m.c.vault)[1]
+    for p, escrow, free, locked in [(p1, e1, 105, 100), (p2, e2, 210, 0)]:
+        rent = sum(m.vm.get_balance(k) for k in (p, escrow))
+        before = m.vm.get_balance(m.buyer.pubkey())
+        m.send([m.c.close(a, p, m.buyer.pubkey())], m.buyer)
+        assert m.vm.get_balance(m.buyer.pubkey()) == before + rent
+        assert m.vm.get_account(p) is None and m.vm.get_account(escrow) is None
+        assert m.balances() == (free * USDC, locked * USDC)
+        assert m.tokens(treasury) == free * USDC
+    assert m.vm.get_balance(m.buyer.pubkey()) == lamports
+
+
+def test_fresh_ceiling_still_published_during_candle_outage(market, monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from engine import capped_maker
+    from engine.capped_pricing import Series
+
+    m = market
+    call, put = m.series(), m.series(put=True)
+    m.observe(call, 150, 10)
+    m.quote(call)
+    p, escrow = m.open(call)
+    m.time(1061)
+
+    def rows():
+        return [Series.decode(k, m.vm.get_account(k).data, m.c.vault) for k in (call, put)]
+
+    desk = SimpleNamespace(
+        client=m.c, rpc=m.vm, snapshot=lambda: (1061, *m.balances(), rows()), positions=lambda: []
+    )
+    monkeypatch.setattr(capped_maker, "phoenix", lambda symbol: (305 * USDC, 1061))
+
+    def candle_outage(symbol, as_of):
+        raise httpx.ReadTimeout("Candle endpoint unavailable")
+
+    monkeypatch.setattr(capped_maker, "volatility", candle_outage)
+    monkeypatch.setattr(
+        capped_maker, "send", lambda rpc, payer, ixs, *signers: m.send(ixs, *signers)
+    )
+    assert set(capped_maker.tick(desk, m.payer, m.maker, m.publisher, {}, ["SOL"])) == {"SOL"}
+    assert rows()[0].touched and rows()[1].observed == 0
+    m.time(100000)
+    m.send(
+        [m.c.close(call, p, m.buyer.pubkey(), 150 * USDC - 10 * USDC * 60 // 86400, keeper=True)]
+    )
+    assert m.vm.get_account(escrow) is None

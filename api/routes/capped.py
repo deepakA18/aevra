@@ -15,7 +15,7 @@ from spl.token.instructions import get_associated_token_address as ata
 from engine.capped_maker import allocate
 from engine.capped_pricing import Position
 from exchange.capped_market import PROGRAM, Market, owned
-from exchange.capped_options import POSITION_SPACE, quote_capacity
+from exchange.capped_options import POSITION_SPACE
 
 router = APIRouter(prefix="/devnet")
 MAX_SAFE = (1 << 53) - 1
@@ -44,7 +44,6 @@ def markets():
     now, free, locked, rows = view_rows(m)
     result = []
     for s in rows:
-        capacity = quote_capacity(s.strike, s.cap, s.ask, free, s.remaining)
         result.append(
             {
                 "address": s.address,
@@ -58,9 +57,7 @@ def markets():
                 "observed": s.observed,
                 "expiry": s.expiry,
                 "touched": s.touched,
-                "capacity": capacity
-                if now <= min(s.expiry, s.observed + 60) and not s.touched
-                else 0,
+                "capacity": s.capacity(now, free),
                 "daily_funding": max(0, s.mark - s.intrinsic()) if not s.touched else 0,
             }
         )
@@ -140,13 +137,7 @@ def prepare(t: Ticket):
             raise HTTPException(409, "Close price unavailable or below minimum")
         ixs = [ensure_ata(buyer, buyer, c.mint), c.close(key, pk, buyer, t.minimum_net)]
     else:
-        if (
-            s.touched
-            or not 0 <= now - s.observed <= 60
-            or now > s.expiry
-            or t.revision != s.revision
-            or t.quantity > quote_capacity(s.strike, s.cap, s.ask, free, s.remaining)
-        ):
+        if t.revision != s.revision or t.quantity > s.capacity(now, free):
             raise HTTPException(409, "Quote expired or insufficient maker capacity")
         pair = Keypair()
         pk = pair.pubkey()
@@ -192,8 +183,15 @@ async def risk():
         venues = (
             (
                 await db.execute(
-                    select(venue_state, binding.c.symbol)
-                    .join(binding, binding.c.scope == venue_state.c.scope)
+                    select(
+                        binding.c.symbol,
+                        venue_state.c.healthy,
+                        venue_state.c.observed_ms,
+                        venue_state.c.position_nanos,
+                    )
+                    .select_from(
+                        binding.outerjoin(venue_state, binding.c.scope == venue_state.c.scope)
+                    )
                     .where(binding.c.vault == vault)
                 )
             )
@@ -219,6 +217,8 @@ async def risk():
             dict(
                 symbol=r["symbol"],
                 contracts=r["contracts"],
+                maker_delta=-target if target is not None else None,
+                external_hedge_configured=venue is not None,
                 target=target,
                 filled=filled,
                 residual=target - filled if target is not None and filled is not None else None,

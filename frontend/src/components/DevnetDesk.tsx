@@ -57,7 +57,8 @@ type Fill = {
 type Risk = {
   symbol: string;
   contracts: number;
-  target: number | null;
+  maker_delta: number | null;
+  external_hedge_configured: boolean;
   filled: number | null;
   residual: number | null;
 };
@@ -518,19 +519,23 @@ function Desk({
       </p>
       {row && (
         <section>
-          <h2>Maker hedge · {row.symbol}</h2>
+          <h2>Maker inventory · {row.symbol}</h2>
           {risks
             .filter((r) => r.symbol === row.symbol)
             .map((r) => (
               <div key={r.symbol}>
                 <p>
-                  Open contracts {r.contracts} · Target hedge{" "}
-                  {r.target ?? "Awaiting a fresh mark"} {r.symbol}
+                  Open contracts {r.contracts} · Maker option delta{" "}
+                  {r.maker_delta == null
+                    ? "awaiting a fresh mark"
+                    : `${r.maker_delta} ${r.symbol}`}
                 </p>
                 <p>
-                  {r.filled === null
-                    ? "Devnet hedge fills unverified."
-                    : `Confirmed hedge ${r.filled} · Residual ${r.residual ?? "unavailable"}`}
+                  {r.external_hedge_configured
+                    ? r.filled === null
+                      ? "Awaiting a fresh external hedge observation."
+                      : `External hedge ${r.filled} ${r.symbol} · Remaining hedge target ${r.residual ?? "unavailable"}`
+                    : "Entry quotes adjust with inventory. Position escrow funds payouts."}
                 </p>
               </div>
             ))}

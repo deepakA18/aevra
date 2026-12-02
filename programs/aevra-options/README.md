@@ -35,6 +35,21 @@ Instruction data begins with a one-byte opcode, followed by little-endian u64 fi
 | 6 | Open position | expected quote revision, quantity |
 | 7 | Close position | minimum net proceeds |
 
+## Runtime verification
+
+On December 3, 2026, the executable retrieved from public devnet had SHA-256 `7f7a84dd3972c49e6a3794c4a03d59abccc53b4ea3347aa198b243c330a6800c`. The revised local SBF had SHA-256 `f76e877eaf03edbe702fef63f5b291e12f6f6d42ed3a3e71845f19d1ac6e0852`. Both binaries ran in LiteSVM with the classic SPL Token program. A read-only program download identified the public version. [Runtime tests](tests/test_escrow.py)
+
+| Condition | Verified behavior |
+| --- | --- |
+| Source delay and recovery | Devnet Clock checks the publisher-attested Phoenix market-stat timestamp in Unix seconds. At 60 seconds the fixing is usable. At 61 seconds ordinary entry and redemption pause and funding stops accruing. Recovery accrues only the valid portion of the gap. The revised program caps the standing quote’s original expiry at fixing time + 60 seconds. A later observation cannot extend it. |
+| Skew or a mark change between quote and fill | The revised program requires a live ask at least one micro-USDC above both current intrinsic and current mark, at posting and at fill. When the payout cap leaves no room for that tick, the maker offers zero contracts. |
+| Rejections in the revised program | Custom error 6000 means stale or future observation, 6001 means expired quote and 6002 means ask below the entry floor. Clients can fetch fresh terms before preparing another order. |
+| Five funding periods | Two contracts each kept 150 test USDC in escrow through 7,200 one-minute fixings. Each accrued 30 in funding against a 7 premium. The first closed at a gross value of 6 and paid zero net. The second later hit its ceiling and paid 150 less its accrued funding. Exhausting current proceeds caps collection on close. The position stays open until settled. |
+| Ceiling and floor | A call freezes on its first accepted ceiling observation. A keeper can redeem it after the feed stops. The revised worker can publish this fixing from a fresh spot snapshot during a candle outage. A put remains buyer-closeable at a fresh near-zero price. The gateway requires positive oracle prices. Exact-zero put redemption is tested with a synthetic signed fixing. |
+| Same-slot orders and rent | Two fills consumed the last 200 of free maker collateral in one slot. Additional orders left both 150 escrows intact. Delta is recomputed by the worker. The program enforces quote quantity and free collateral on each fill. Ordinary and keeper closes removed both accounts, transferred the tokens and refunded their lamports to the recorded buyer, who funds the accounts in the browser flow. |
+
+The gateway carries the venue’s market-stat timestamp. On-chain verification trusts the configured publisher for that observation. It cannot independently establish the age of the underlying oracle sample inside a fresh Phoenix message or detect a ceiling crossing between accepted observations.
+
 ## Public devnet settlement evidence
 
 On December 2, 2026 the verifier checked the deployed release against SHA-256 `7f7a84dd3972c49e6a3794c4a03d59abccc53b4ea3347aa198b243c330a6800c` and confirmed all twelve demo transactions at finalized commitment. The maker deposited 400 test USDC. For each trade the buyer paid 12 and the maker contributed 138, putting 150 in the position escrow. Both positions settled at their maximum gross payout without any hedge order. [Program upgrade](https://explorer.solana.com/tx/5iexGd16QGd6H9JovQQZ3Mq6PDpB1EYeEQus913hCaW5mf2kRwBdTXt2WJUkp4tbmaDeNXRkp6YTAJUbRkXKLias?cluster=devnet) · [Test mint](https://explorer.solana.com/address/2mHsczPpSixz1sqFwnf7GsPiW3nP76FJuoW3t87sAznD?cluster=devnet) · [Maker deposit](https://explorer.solana.com/tx/XgmA52n7LopLVmkwrZUQVYXkHGU1aDMkWFz3r9xgyGgVdGRZBVjp3WTCsAVcGC6hAiWMU5qdWLvWfysmCPSuww4?cluster=devnet)
