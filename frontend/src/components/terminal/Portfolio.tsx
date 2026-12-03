@@ -48,7 +48,7 @@ export function History({
                   <small>Slot {f.slot}</small>
                 </span>
                 <span>
-                  {fmt(f.cash_change)} USDC{" "}
+                  {fmt(f.cash_change)} USDA{" "}
                   <a
                     href={explorer(f.signature)}
                     target="_blank"
@@ -102,7 +102,7 @@ export function Portfolio({
               <span>{name}</span>
               <strong>
                 {typeof value === "number" ? fmt(value) : "—"}{" "}
-                <small>USDC</small>
+                <small>USDA</small>
               </strong>
             </div>
           ))}
@@ -199,7 +199,7 @@ export function Portfolio({
             ))}
           </dl>
           <p className="note">
-            Values in test USDC.{" "}
+            Values in devnet USDA.{" "}
             {pos.closeable ? "" : "Awaiting a fresh fixing."}
           </p>
           {fills

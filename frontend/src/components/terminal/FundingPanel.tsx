@@ -7,32 +7,32 @@ export function FundingPanel({
   row: Row;
   quantity: number;
 }) {
-  const stale = Date.now() / 1000 > row.observed + 60;
+  const fresh = valid(row);
   const premium = row.revision
-    ? fmt(row.ask * quantity, 2) + " USDC"
+    ? fmt(row.ask * quantity, 2) + " USDA"
     : "Awaiting quote";
   return (
     <dl className="ledger">
       <div>
-        <dt>Entry premium</dt>
-        <dd>{premium}</dd>
+        <dt>{fresh ? "Ask per contract" : "Last ask per contract"}</dt>
+        <dd>{row.revision ? fmt(row.ask, 2) + " USDA" : "—"}</dd>
       </div>
       <div>
         <dt>Trading fee</dt>
-        <dd>0 USDC</dd>
+        <dd>0 USDA</dd>
       </div>
       <div>
         <dt>Est. funding / hour</dt>
         <dd>
           {row.touched
             ? "Ended"
-            : stale
+            : !fresh
               ? "Paused"
-              : fmt((row.daily_funding * quantity) / 24, 2) + " USDC"}
+              : fmt((row.daily_funding * quantity) / 24, 2) + " USDA"}
         </dd>
       </div>
       <div className="ledger-total">
-        <dt>{valid(row) ? "Due at entry" : "Last quoted total"}</dt>
+        <dt>{fresh ? "Due at entry" : "Last quoted total"}</dt>
         <dd>{premium}</dd>
       </div>
     </dl>

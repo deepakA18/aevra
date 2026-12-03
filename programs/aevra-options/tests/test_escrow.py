@@ -559,3 +559,82 @@ def test_fresh_ceiling_still_published_during_candle_outage(market, monkeypatch)
         [m.c.close(call, p, m.buyer.pubkey(), 150 * USDC - 10 * USDC * 60 // 86400, keeper=True)]
     )
     assert m.vm.get_account(escrow) is None
+
+
+def test_usda_faucet_rolling_wallet_limit(market):
+    from solders.instruction import Instruction
+    from spl.token.constants import MULTISIG_LEN
+    from spl.token.instructions import (
+        AuthorityType,
+        InitializeMultisigParams,
+        SetAuthorityParams,
+        initialize_multisig,
+        set_authority,
+    )
+
+    from exchange import usda_faucet as faucet
+
+    m = market
+    c = m.c
+    multisig = Keypair()
+    m.send(
+        [
+            m.allocate(multisig, MULTISIG_LEN, TOKEN_PROGRAM_ID),
+            initialize_multisig(
+                InitializeMultisigParams(
+                    TOKEN_PROGRAM_ID,
+                    multisig.pubkey(),
+                    1,
+                    [m.payer.pubkey(), faucet.faucet_signer(c)],
+                )
+            ),
+            set_authority(
+                SetAuthorityParams(
+                    TOKEN_PROGRAM_ID,
+                    c.mint,
+                    AuthorityType.MINT_TOKENS,
+                    m.payer.pubkey(),
+                    [],
+                    multisig.pubkey(),
+                )
+            ),
+        ],
+        multisig,
+    )
+    assert faucet.mint_authority(m.vm.get_account(c.mint)) == multisig.pubkey()
+    assert faucet.enabled(c, m.vm.get_account(multisig.pubkey()))
+
+    def instructions(w):
+        return faucet.claim_instructions(
+            c,
+            w,
+            multisig.pubkey(),
+            m.vm.get_account(faucet.receipt_address(c, w)),
+            m.vm.minimum_balance_for_rent_exemption(8),
+        )
+
+    buyer = m.buyer.pubkey()
+    claim = instructions(buyer)
+    bad = list(claim[-1].accounts)
+    bad[3] = type(bad[3])(m.wallet(m.maker), False, True)
+    m.send([*claim[:-1], Instruction(c.program, bytes([8]), bad)], m.buyer, fail=True)
+    assert m.vm.get_account(faucet.receipt_address(c, buyer)) is None
+
+    def balance(w):
+        return int.from_bytes(m.vm.get_account(ata(w, c.mint)).data[64:72], "little")
+
+    before = balance(buyer)
+    m.send(claim, m.buyer)
+    assert balance(buyer) == before + 1000 * USDC
+    assert faucet.next_claim_at(c, m.vm.get_account(faucet.receipt_address(c, buyer))) == 87400
+    m.send(instructions(buyer), m.buyer, fail=True, error=6003)
+    # A second wallet with no token account can claim during the first wallet's cooldown.
+    other = Keypair()
+    m.vm.airdrop(other.pubkey(), 10**8)
+    m.send(instructions(other.pubkey()), other)
+    assert balance(other.pubkey()) == 1000 * USDC
+    m.time(87399)
+    m.send(instructions(buyer), m.buyer, fail=True, error=6003)
+    m.time(87400)
+    m.send(instructions(buyer), m.buyer)
+    assert balance(buyer) == before + 2000 * USDC

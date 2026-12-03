@@ -17,13 +17,18 @@ from solders.keypair import Keypair
 from solders.pubkey import Pubkey
 from solders.system_program import CreateAccountParams, create_account
 from solders.transaction import Transaction
-from spl.token.constants import TOKEN_PROGRAM_ID
+from spl.token.constants import MULTISIG_LEN, TOKEN_PROGRAM_ID
 from spl.token.instructions import (
+    AuthorityType,
     InitializeMintParams,
+    InitializeMultisigParams,
     MintToParams,
+    SetAuthorityParams,
     create_idempotent_associated_token_account,
     initialize_mint,
+    initialize_multisig,
     mint_to,
+    set_authority,
 )
 from spl.token.instructions import get_associated_token_address as ata
 
@@ -36,6 +41,7 @@ from engine.capped_pricing import (
     realized_volatility,
     strike_ladder,
 )
+from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, devnet_rpc, manifest_path, owned
 from exchange.capped_options import (
     ASSETS,
@@ -279,11 +285,55 @@ def quote_batches(ixs):
         yield batch
 
 
+def enable_faucet(args):
+    m = Market()
+    c = m.client
+    payer, maker = worker_key("PAYER", args.payer), worker_key("MAKER", args.keys / "maker.json")
+    authority = faucet.mint_authority(m.rpc.get_account_info(c.mint).value)
+    if faucet.enabled(c, m.rpc.get_account_info(authority).value):
+        return f"USDA faucet already enabled: {authority}"
+    if authority != maker.pubkey():
+        raise ValueError("Configured maker must be the current mint authority")
+    multisig = Keypair()
+    setup = [
+        allocate(m.rpc, payer.pubkey(), multisig.pubkey(), MULTISIG_LEN, TOKEN_PROGRAM_ID),
+        initialize_multisig(
+            InitializeMultisigParams(
+                TOKEN_PROGRAM_ID, multisig.pubkey(), 1, [maker.pubkey(), faucet.faucet_signer(c)]
+            )
+        ),
+        set_authority(
+            SetAuthorityParams(
+                TOKEN_PROGRAM_ID,
+                c.mint,
+                AuthorityType.MINT_TOKENS,
+                maker.pubkey(),
+                [],
+                multisig.pubkey(),
+            )
+        ),
+    ]
+    # Refuse to hand over authority unless the deployed code can actually claim.
+    receipt = m.rpc.get_account_info(faucet.receipt_address(c, payer.pubkey())).value
+    rent = m.rpc.get_minimum_balance_for_rent_exemption(faucet.RECEIPT_SIZE).value
+    claim = faucet.claim_instructions(c, payer.pubkey(), multisig.pubkey(), receipt, rent)
+    block = m.rpc.get_latest_blockhash().value
+    probe = Transaction.new_signed_with_payer(
+        setup + claim, payer.pubkey(), [payer, multisig, maker], block.blockhash
+    )
+    result = m.rpc.simulate_transaction(probe, sig_verify=True, commitment="confirmed").value
+    if result.err:
+        raise RuntimeError(f"USDA activation simulation failed: {result.err}")
+    return send(m.rpc, payer, setup, multisig, maker)
+
+
 def issue_test_cash(args):
     m = Market()
     payer, maker = worker_key("PAYER", args.payer), worker_key("MAKER", args.keys / "maker.json")
     buyer = Pubkey.from_string(args.wallet)
     mint = m.client.mint
+    authority = faucet.mint_authority(m.rpc.get_account_info(mint).value)
+    signers = [] if authority == maker.pubkey() else [maker.pubkey()]
     if not 0 < args.units <= 100000:
         raise ValueError("Test token allocation must be 1–100000 units")
     return send(
@@ -293,7 +343,7 @@ def issue_test_cash(args):
             create_idempotent_associated_token_account(payer.pubkey(), buyer, mint),
             mint_to(
                 MintToParams(
-                    TOKEN_PROGRAM_ID, mint, ata(buyer, mint), maker.pubkey(), args.units * USDC, []
+                    TOKEN_PROGRAM_ID, mint, ata(buyer, mint), authority, args.units * USDC, signers
                 )
             ),
         ],
@@ -427,7 +477,9 @@ def tick(m, payer, maker, publisher, cache, symbols):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["init", "expand", "tick", "run", "tokens", "keeper"])
+    parser.add_argument(
+        "mode", choices=["init", "expand", "tick", "run", "tokens", "keeper", "enable-faucet"]
+    )
     parser.add_argument("--payer", type=Path)
     parser.add_argument("--keys", type=Path, default=DEFAULT_KEYS)
     parser.add_argument("--symbols", nargs="+", choices=ASSETS, default=list(ASSETS))
@@ -438,6 +490,8 @@ def main():
         return init(args)
     if args.mode == "expand":
         return expand(args)
+    if args.mode == "enable-faucet":
+        return print(enable_faucet(args))
     if args.mode == "tokens":
         return print(issue_test_cash(args))
     m = Market()

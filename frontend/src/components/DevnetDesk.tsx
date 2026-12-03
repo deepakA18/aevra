@@ -5,7 +5,7 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useWallets, useSignTransaction } from "@privy-io/react-auth/solana";
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet } from "@wallet-standard/base";
-import type { StandardConnectFeature, StandardEventsFeature } from "@wallet-standard/features";
+import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 import type { SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
 import {
   type Base64EncodedWireTransaction, type Signature, isSolanaError,
@@ -16,7 +16,6 @@ import { signPreparedTransaction } from "../lib/signedTransaction";
 import { fetchJSON } from "../lib/api";
 import App, { useDeskNavigation } from "../App";
 import {
-  ChevronDown,
   Wallet as WalletIcon,
   Copy,
 } from "lucide-react";
@@ -39,7 +38,9 @@ import { MarketPanel } from "./terminal/MarketPanel";
 import { PayoffPanel } from "./terminal/PayoffPanel";
 import { PriceChart } from "./terminal/Charts";
 import { Portfolio, History } from "./terminal/Portfolio";
+import { WalletMenu } from "./terminal/WalletMenu";
 import { WalletPicker } from "./terminal/WalletPicker";
+import { Faucet } from "./terminal/Faucet";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
 
@@ -47,12 +48,12 @@ type Signer = {
   address: string;
   sign: (tx: Uint8Array) => Promise<Uint8Array>;
 };
-type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number };
+type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number; claim?: boolean };
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const api = "/api/devnet";
 
 function PrivyDesk() {
-  const { login, authenticated, ready } = usePrivy();
+  const { login, logout, authenticated, ready } = usePrivy();
   const { wallets, ready: walletsReady } = useWallets();
   const { signTransaction } = useSignTransaction();
   const wallet = authenticated ? wallets[0] : undefined;
@@ -72,6 +73,7 @@ function PrivyDesk() {
   return (
     <Desk
       signer={signer}
+      disconnect={logout}
       walletReady={ready && (!authenticated || walletsReady)}
       connect={dismiss => <WalletPicker login={() => { dismiss(); login(); }} />}
     />
@@ -140,6 +142,12 @@ function StandardDesk() {
   return (
     <Desk
       signer={signer}
+      disconnect={async () => {
+        if (!signer) return;
+        const features = signer.wallet.features as Partial<StandardDisconnectFeature>;
+        await features["standard:disconnect"]?.disconnect();
+        setSigner(current => current === signer ? null : current);
+      }}
       connect={() => <WalletPicker wallets={wallets} connect={connect} />}
     />
   );
@@ -148,17 +156,19 @@ function StandardDesk() {
 function Desk({
   signer,
   walletReady = true,
+  disconnect,
   connect,
 }: {
   signer: Signer | null;
   walletReady?: boolean;
+  disconnect: () => Promise<void>;
   connect: (dismiss: () => void) => React.ReactNode;
 }) {
   const [chain, setChain] = useState<Chain | null>(null),
     [account, setAccount] = useState<Account | null>(null);
   const [fills, setFills] = useState<Fill[]>([]),
     [historyError, setHistoryError] = useState("");
-  const [selected, select] = useState(""),
+  const [selection, setSelection] = useState<{ address: string; strikeText?: string }>({ address: "" }),
     [quantity, setQty] = useState(1),
     [msg, setMsg] = useState(""),
     [last, setLast] = useState("");
@@ -230,7 +240,7 @@ function Desk({
   const [activeSymbol, setSymbol] = useState("SOL");
   const rows = chain?.series.filter((s) => s.symbol === activeSymbol) ?? [];
   const row =
-    rows.find((s) => s.address === selected) ??
+    rows.find((s) => s.address === selection.address) ??
     rows.find((s) => !!s.cap) ??
     rows[0];
   const [modal, setModal] = useState<"wallet" | "deposit" | "sheet" | null>(
@@ -295,14 +305,20 @@ function Desk({
     if (state?.err) {
       localStorage.removeItem(storage);
       setPending(false);
-      throw Error("Transaction failed on devnet. Review the current quote.");
+      throw Error("Transaction failed on devnet.");
     }
     if (state?.confirmationStatus !== "finalized") {
       if (!state) {
-        if ((await rpc.getBlockHeight({ commitment: "finalized" }).send()) > BigInt(p.height))
+        if ((await rpc.getBlockHeight({ commitment: "finalized" }).send()) > BigInt(p.height)) {
+          if (p.claim) {
+            localStorage.removeItem(storage);
+            setPending(false);
+            throw Error("Claim expired. Check faucet availability and try again.");
+          }
           throw Error(
             "Signature expired with no confirmed result. Reconcile the receipt before placing another order.",
           );
+        }
         try {
           await rpc.sendTransaction(p.wire, {
             encoding: "base64",
@@ -340,11 +356,11 @@ function Desk({
     }
     localStorage.removeItem(storage);
     setPending(false);
-    setMsg("Finalized on devnet.");
+    setMsg(p.claim ? "1,000 USDA minted to your wallet." : "Finalized on devnet.");
     await refresh();
     await history();
   }
-  async function trade(position?: Pos) {
+  async function transact(action: "buy" | "close" | "claim" | "resume", position?: Pos) {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -353,7 +369,7 @@ function Desk({
         storage,
         { ifAvailable: true },
         async (lock) => {
-          if (!lock) throw Error("An order is in progress in another tab.");
+          if (!lock) throw Error("A transaction is in progress in another tab.");
           if ((await rpc.getGenesisHash().send()) !== genesis)
             throw Error("Expected Solana devnet.");
           const stored = localStorage.getItem(storage);
@@ -363,15 +379,16 @@ function Desk({
             await reconcile(p);
             return;
           }
-          if (!position && (!row || !valid(row)))
+          if (action === "resume") return;
+          if (action === "buy" && (!row || !valid(row)))
             throw Error("Quote expired. Review a fresh quote.");
           setMsg("Review the transaction in your wallet.");
           const t = await fetchJSON<{
             transaction: string;
             last_valid_height: number;
-          }>(api + "/prepare", {
+          }>(action === "claim" ? api + "/faucet/" + signer.address : api + "/prepare", {
             method: "POST",
-            body: JSON.stringify({
+            body: action === "claim" ? undefined : JSON.stringify({
               wallet: signer.address,
               series: position?.series ?? row!.address,
               revision: position ? 0 : row!.revision,
@@ -380,8 +397,9 @@ function Desk({
               minimum_net: position ? Math.floor(position.net * 0.99) : 0,
             }),
           });
+          if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
           const signed = await signPreparedTransaction(t.transaction, signer.address, signer.sign);
-          const p: Pending = { ...signed, height: t.last_valid_height };
+          const p: Pending = { ...signed, height: t.last_valid_height, claim: action === "claim" };
           localStorage.setItem(storage, JSON.stringify(p));
           setLast(p.signature);
           setPending(true);
@@ -403,16 +421,21 @@ function Desk({
     <OrderPanel
       row={row}
       rows={rows}
-      select={select}
+      strikeText={selection.address === row.address ? selection.strikeText : undefined}
+      select={(address, strikeText) => setSelection({ address, strikeText })}
       qty={quantity}
       setQty={setQty}
       owner={owner}
-      cash={currentAccount?.cash}
+      account={currentAccount}
+      manage={() => {
+        setModal(null);
+        navigate("Portfolio");
+      }}
+      deposit={() => setModal("deposit")}
       blocked={busy || pending}
-      analytics={data}
       buy={() => {
         setModal(null);
-        void trade();
+        void transact("buy");
       }}
       wallet={showWallet}
     />
@@ -423,7 +446,7 @@ function Desk({
       owner={owner}
       chain={chain}
       fills={fills}
-      close={(p) => void trade(p)}
+      close={(p) => void transact("close", p)}
       blocked={busy || pending}
       compact={screen === "Trade"}
     />
@@ -433,7 +456,7 @@ function Desk({
   );
   const selectAsset = (sym: string) => {
     setSymbol(sym);
-    select("");
+    setSelection({ address: "" });
     setQty(1);
   };
   return (
@@ -446,13 +469,14 @@ function Desk({
         setQty(1);
         navigate(s);
       }}
-      wallet={
-        <Button variant="ghost" className="wallet-trigger" data-connected={!!owner}
+      wallet={owner ? (
+        <WalletMenu key={owner} address={owner} view={showWallet} disconnect={disconnect} busy={busy} />
+      ) : (
+        <Button variant="ghost" className="wallet-trigger"
           aria-haspopup="dialog" aria-expanded={modal === "wallet"} onClick={showWallet}>
-          {owner ? owner.slice(0, 4) + "…" + owner.slice(-4) : "Start trading"}
-          {owner && <ChevronDown size={12} aria-hidden="true" />}
+          Start trading
         </Button>
-      }
+      )}
       deposit={() => setModal("deposit")}
     >
       {screen === "Trade" && (
@@ -478,7 +502,7 @@ function Desk({
                         row={row}
                         analytics={data}
                         select={(s) => {
-                          select(s);
+                          setSelection({ address: s });
                           if (window.matchMedia("(max-width: 760px)").matches)
                             setModal("sheet");
                         }}
@@ -530,6 +554,10 @@ function Desk({
           </Button>
         </>
       )}
+      {screen === "Faucet" && (
+        <Faucet key={owner ?? "guest"} owner={owner} busy={busy} pending={pending}
+          connect={showWallet} claim={() => void transact("claim")} />
+      )}
       {screen === "Portfolio" && (
         <div className="stack">
           <div className="market-header"><h1>Portfolio</h1></div>
@@ -537,7 +565,7 @@ function Desk({
           {activity}
         </div>
       )}
-      {feedError && (
+      {feedError && screen !== "Faucet" && (
         <p className="note" role="alert">
           {feedError}
         </p>
@@ -546,7 +574,7 @@ function Desk({
         {msg} {last && <a href={explorer(last)}>View transaction</a>}
       </div>
       {pending && (
-        <Button variant="outline" disabled={busy} onClick={() => trade()}>
+        <Button variant="outline" disabled={busy} onClick={() => transact("resume")}>
           Check pending transaction
         </Button>
       )}
@@ -564,7 +592,7 @@ function Desk({
               <p>
                 {currentAccount
                   ? fmt(currentAccount.cash) +
-                    " test USDC · " +
+                    " USDA · " +
                     (currentAccount.lamports / 1e9).toFixed(4) +
                     " devnet SOL"
                   : "Loading balances…"}
@@ -578,10 +606,9 @@ function Desk({
         </Modal>
       )}
       {modal === "deposit" && (
-        <Modal title="Deposit test USDC" close={() => setModal(null)}>
+        <Modal title="Deposit USDA" close={() => setModal(null)}>
           <p>
-            Send the desk’s devnet test token to your connected Solana wallet.
-            The maker can issue this mint for testing.
+            Send devnet USDA to your connected wallet or claim it from the faucet.
           </p>
           {owner ? (
             <>
@@ -603,16 +630,7 @@ function Desk({
               <Button variant="outline" onClick={() => copy(chain.mint)}>Copy mint</Button>
             </label>
           )}
-          <p className="note">
-            <a
-              href="https://faucet.solana.com/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Get devnet SOL
-            </a>{" "}
-            for network fees and account rent.
-          </p>
+          <Button variant="outline" onClick={() => { setModal(null); navigate("Faucet"); }}>Open faucet</Button>
           <p>{copyMsg}</p>
         </Modal>
       )}

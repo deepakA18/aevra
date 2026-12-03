@@ -55,7 +55,7 @@ function TradingDesk() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/^\/app(?:\/devnet)?(?:\/(?:trade|portfolio))?$/.test(path) ? <TradingDesk /> : pilotScreen ? (
+    {/^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|faucet))?$/.test(path) ? <TradingDesk /> : pilotScreen ? (
       <PrivyProviderWrapper>
         <ThemeSync />
         <PaperDesk screen={pilotScreen} pilot />

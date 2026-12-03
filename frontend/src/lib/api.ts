@@ -35,6 +35,12 @@ export async function getAuthToken(): Promise<string | null> {
   }
 }
 
+export class ApiResponseError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> {
   const headers = new Headers(opts?.headers);
   if (!headers.has('Content-Type') && opts?.body != null) {
@@ -59,7 +65,7 @@ export async function fetchJSON<T>(url: string, opts?: RequestInit): Promise<T> 
     const code = typeof err?.code === 'string' ? err.code : null;
     const statusPrefix = `[${res.status}]`;
     const codePrefix = code ? ` ${code}:` : '';
-    throw new Error(`${statusPrefix}${codePrefix} ${baseMessage}`.trim());
+    throw new ApiResponseError(res.status, `${statusPrefix}${codePrefix} ${baseMessage}`.trim());
   }
   return res.json();
 }

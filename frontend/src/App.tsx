@@ -9,7 +9,7 @@ import {
 import { Moon, Sun } from "lucide-react";
 import { useThemeStore } from "./ThemeContext";
 
-export const screens = ["Trade", "Portfolio"] as const;
+export const screens = ["Trade", "Portfolio", "Faucet"] as const;
 export type Screen = (typeof screens)[number];
 const href = (s: Screen) =>
   "/app/devnet" + (s === "Trade" ? "" : "/" + s.toLowerCase());
@@ -20,7 +20,7 @@ const locationScreen = () =>
   ) ?? "Trade";
 export function useDeskNavigation(connected: boolean, walletReady: boolean) {
   const [requested, set] = useState<Screen>(locationScreen);
-  const screen = connected ? requested : "Trade";
+  const screen = requested === "Portfolio" && !connected ? "Trade" : requested;
   useLayoutEffect(() => {
     function update() {
       const target = locationScreen();
@@ -131,7 +131,6 @@ export default function App({
       <main id="workspace" className="terminal-main">
         {children}
       </main>
-      <footer className="desk-footer">Aevra</footer>
     </div>
   );
 }

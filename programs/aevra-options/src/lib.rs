@@ -10,7 +10,7 @@ use pinocchio::{
     AccountView as A, Address, ProgramResult,
 };
 use pinocchio_token::{
-    instructions::{CloseAccount, TransferChecked},
+    instructions::{CloseAccount, MintToChecked, TransferChecked},
     state::{Account, Mint},
 };
 use state::{add, mul, require, Position, Result, Series, State, Vault, FRESH_SECONDS};
@@ -253,8 +253,46 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
         }
         6 => open(program, accounts, args),
         7 => settle(program, accounts, args),
+        8 => claim_usda(program, accounts, args),
         _ => Err(Error::InvalidInstructionData),
     }
+}
+
+fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+    let [wallet, receipt, mint, destination, multisig, faucet, token] = accounts else {
+        return Err(Error::NotEnoughAccountKeys);
+    };
+    words::<0>(args)?;
+    signer(wallet)?;
+    require(
+        token.address() == &pinocchio_token::ID,
+        Error::IncorrectProgramId,
+    )?;
+    let expected = Address::create_with_seed(wallet.address(), "aevra-usda-v1", program)
+        .map_err(|_| Error::InvalidSeeds)?;
+    require(
+        receipt.address() == &expected && receipt.owned_by(program),
+        Error::InvalidSeeds,
+    )?;
+    let time = now()?;
+    {
+        let mut data = receipt.try_borrow_mut()?;
+        let next: [u8; 8] = (&*data).try_into().map_err(|_| Error::InvalidAccountData)?;
+        require(time >= u64::from_le_bytes(next), Error::Custom(6003))?;
+        data.copy_from_slice(&add(time, 86_400)?.to_le_bytes());
+    }
+    check_ata(destination, wallet.address(), mint)?;
+    let (authority, bump) =
+        Address::find_program_address(&[b"usda-faucet", mint.address().as_ref()], program);
+    require(faucet.address() == &authority, Error::InvalidSeeds)?;
+    let bump = [bump];
+    let seeds = [
+        b"usda-faucet".as_ref().into(),
+        mint.address().as_ref().into(),
+        (&bump).into(),
+    ];
+    MintToChecked::with_multisig_signers(mint, destination, multisig, 1_000_000_000, 6, &[&*faucet])
+        .invoke_signed(&[Signer::from(&seeds)])
 }
 
 fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {

@@ -21,6 +21,7 @@
   --color-border: var(--desk-line, var(--border));
   --color-ring: var(--desk-muted, var(--text-secondary));
   --color-destructive: var(--desk-loss, var(--loss));
+  --color-destructive-foreground: var(--destructive-foreground);
 }
 
 :root {
@@ -41,6 +42,7 @@
   --loss: #ff5068;
   --accent: #00e5ff;
   --warning: #00e5ff;
+  --destructive-foreground: var(--color-red-700);
 }
 
 html, body, #root {
@@ -237,3 +239,24 @@ html[data-desk-theme] body { margin: 0; background: var(--desk-paper); color: va
 .aevra-terminal ::selection { background: #326445; color: #fff; }
 
 .desk-loading {min-height:100vh;background:var(--desk-paper);color:var(--desk-ink);padding:2rem;font-family:system-ui,sans-serif}
+
+/* Capture the new palette at its final colors, including the landing page's inline transitions. */
+html.theme-wipe * { transition-duration: 0s !important; transition-delay: 0s !important; }
+html.theme-wipe::view-transition-group(root),
+html.theme-wipe::view-transition-old(root) { animation: none; }
+html.theme-wipe::view-transition-old(root),
+html.theme-wipe::view-transition-new(root) { mix-blend-mode: normal; }
+html.theme-wipe::view-transition-new(root) {
+  animation: reveal-theme 220ms cubic-bezier(.2, .7, .3, 1) both;
+}
+@keyframes reveal-theme {
+  from { clip-path: inset(0 0 0 100%); }
+  to { clip-path: inset(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.theme-wipe::view-transition-new(root) { animation: none; }
+}
+
+.dark {
+  --destructive-foreground: var(--color-red-400);
+}

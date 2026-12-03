@@ -8,9 +8,11 @@ from functools import lru_cache
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from solders.clock import Clock
 from solders.keypair import Keypair
 from solders.message import Message
 from solders.pubkey import Pubkey
+from solders.sysvar import CLOCK
 from solders.transaction import Transaction
 from spl.token.instructions import create_idempotent_associated_token_account as ensure_ata
 from spl.token.instructions import get_associated_token_address as ata
@@ -26,6 +28,7 @@ from engine.capped_pricing import (
     realized_volatility,
     strike_ladder,
 )
+from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, owned
 from exchange.capped_options import ASSETS, POSITION_SPACE
 
@@ -236,6 +239,49 @@ def prepare(t: Ticket):
         "position": str(pk),
         "last_valid_height": block.last_valid_block_height,
     }
+
+
+def faucet_state(wallet):
+    owner = public_key(wallet)
+    if not owner.is_on_curve():
+        raise HTTPException(422, "A signing wallet is required")
+    m = market()
+    c = m.client
+    mint, receipt, clock = m.rpc.get_multiple_accounts(
+        [c.mint, faucet.receipt_address(c, owner), CLOCK]
+    ).value
+    authority = faucet.mint_authority(mint)
+    ready = faucet.enabled(c, m.rpc.get_account_info(authority).value)
+    now = Clock.from_bytes(clock.data).unix_timestamp
+    status = dict(enabled=ready, now=now, next_claim_at=faucet.next_claim_at(c, receipt))
+    return m, owner, authority, receipt, status
+
+
+@router.get("/faucet/{wallet}")
+def faucet_status(wallet: str):
+    return faucet_state(wallet)[-1]
+
+
+@router.post("/faucet/{wallet}")
+def prepare_claim(wallet: str):
+    m, owner, authority, receipt, status = faucet_state(wallet)
+    if not status["enabled"]:
+        raise HTTPException(503, "USDA faucet is unavailable")
+    if status["now"] < status["next_claim_at"]:
+        raise HTTPException(429, "This wallet has already claimed USDA in the last 24 hours")
+    rent = m.rpc.get_minimum_balance_for_rent_exemption(faucet.RECEIPT_SIZE).value
+    ixs = faucet.claim_instructions(m.client, owner, authority, receipt, rent)
+    block = m.rpc.get_latest_blockhash().value
+    tx = Transaction.new_unsigned(Message.new_with_blockhash(ixs, owner, block.blockhash))
+    simulation = m.rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value
+    if simulation.err:
+        raise HTTPException(
+            409, "Claim simulation failed. Check your devnet SOL for fees and account rent."
+        )
+    return dict(
+        transaction=base64.b64encode(bytes(tx)).decode(),
+        last_valid_height=block.last_valid_block_height,
+    )
 
 
 @router.get("/history/{wallet}")

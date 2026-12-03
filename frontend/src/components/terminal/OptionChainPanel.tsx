@@ -70,7 +70,7 @@ function QuoteCell({
       data-available={value != null}
       aria-pressed={selected}
       aria-label={label}
-      title={value == null ? label : label + " · Ask " + text + " USDC"}
+      title={value == null ? label : label + " · Ask " + text + " USDA"}
       onClick={onSelect}
     >
       {content}
@@ -79,7 +79,7 @@ function QuoteCell({
     <span
       className={"book-quote quote-" + side}
       data-available={value != null}
-      title={value == null ? label : label + " " + text + " USDC."}
+      title={value == null ? label : label + " " + text + " USDA."}
     >
       {content}
     </span>

@@ -99,7 +99,7 @@
   font-size: 13px;
   margin-top: 12px;
 }
-.aevra-terminal :is(.mast-inner, .desk-footer) {
+.aevra-terminal .mast-inner {
   --bar-padding: clamp(16px, 2vw, 32px);
   padding-left: max(var(--bar-padding), env(safe-area-inset-left));
   padding-right: max(var(--bar-padding), env(safe-area-inset-right));
@@ -120,13 +120,11 @@
     .range,
     .switch,
     .chart-foot,
-    .desk-footer,
     .line-key,
     .inline,
     .side-icon,
     .chart-readout,
     .payoff-stats,
-    .size-stepper,
     .market-select
   ) {
   display: flex;
@@ -405,8 +403,7 @@
   border-top: var(--rule);
   padding-top: 10px;
 }
-.aevra-terminal .chart-foot,
-.aevra-terminal .desk-footer {
+.aevra-terminal .chart-foot {
   justify-content: space-between;
   gap: 9px;
   flex-wrap: wrap;
@@ -473,34 +470,96 @@
   background: #463744;
   color: #efb8dc;
 }
-.aevra-terminal .order-fields {
+.aevra-terminal .ticket-account {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  align-items: end;
-  gap: 7px;
+  gap: 5px;
+  margin-block: 12px;
+  color: var(--desk-muted);
+  font-size: 13px;
 }
-.aevra-terminal .order-fields label {
+.aevra-terminal .ticket-account > div,
+.aevra-terminal .ticket-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.aevra-terminal .ticket-account dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--desk-ink);
+}
+.aevra-terminal .manage-position {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.aevra-terminal .ticket-field {
+  margin: 7px 0 0;
+  padding: 0 12px;
+  min-height: 40px;
+  border: var(--rule);
+  border-radius: 8px;
+  background: var(--desk-paper);
+}
+.aevra-terminal .ticket-field:focus-within {
+  border-color: var(--desk-ink);
+}
+.aevra-terminal .ticket-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  width: 55%;
   min-width: 0;
 }
-.aevra-terminal .size-stepper {
-  flex-direction: column;
-  height: 40px;
-  gap: 2px;
+.aevra-terminal .ticket-field input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  text-align: right;
+  color: var(--desk-ink);
+  font-size: 14px;
 }
-.aevra-terminal .size-stepper button {
-  padding: 0 5px;
-  height: 19px;
-  min-height: 0;
+.aevra-terminal .ticket-field input:focus { outline: none; box-shadow: none; }
+.aevra-terminal .ticket-field input[type=number] { appearance: textfield; }
+.aevra-terminal .ticket-field input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.aevra-terminal .ticket-allocation { margin: 8px 0 10px; }
+.aevra-terminal .ticket-allocation input[type=range] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  height: 20px;
+  border: none;
+  background: transparent;
+  accent-color: var(--desk-accent);
+  cursor: pointer;
+}
+.aevra-terminal .ticket-allocation input:disabled { opacity: .45; cursor: default; }
+.aevra-terminal .ticket-presets { display: flex; justify-content: space-between; }
+.aevra-terminal .ticket-presets button {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
+  color: var(--desk-muted);
+  font-size: 12px;
 }
-.aevra-terminal .quantity input {
-  appearance: textfield;
-}
-.aevra-terminal .quantity input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-}
-.aevra-terminal .availability {
-  margin: 7px 0 13px;
+.aevra-terminal .ticket-presets button:hover:not(:disabled) {
+  background: var(--desk-inset);
+  color: var(--desk-ink);
 }
 .aevra-terminal .ledger > div {
   display: flex;
@@ -518,9 +577,8 @@
   overflow-wrap: anywhere;
 }
 .aevra-terminal .ticket > .ledger {
-  background: var(--desk-inset);
-  padding: 10px 13px;
-  border-radius: 10px;
+  border-top: var(--rule);
+  padding-top: 7px;
 }
 .aevra-terminal .ledger-total {
   border-top: var(--rule);
@@ -627,9 +685,6 @@
 }
 .aevra-terminal .loss {
   color: var(--desk-loss);
-}
-.aevra-terminal .desk-footer {
-  padding-block: 4px 8px;
 }
 .aevra-terminal .txn-status:not(:empty) {
   border-left: 3px solid var(--desk-accent);
@@ -1619,4 +1674,34 @@
   .aevra-terminal .head-tools :is(.deposit, .wallet-trigger) {
     padding-inline: 8px;
   }
+}
+
+.aevra-terminal .desk-faucet { width: min(100%, 440px); margin: clamp(20px, 6vh, 64px) auto; display: grid; gap: 14px; }
+.aevra-terminal .desk-faucet h1 { font-size: 26px; margin: 0 0 4px; }
+.aevra-terminal .desk-faucet article { padding: 20px; }
+.aevra-terminal .desk-faucet h2 { margin: 0; font-size: 18px; }
+.aevra-terminal .desk-faucet p { margin: 7px 0 16px; color: var(--desk-muted); line-height: 1.45; }
+.aevra-terminal .desk-faucet [data-slot=button] { width: 100%; }
+.aevra-terminal .desk-faucet [role=status]:not(:empty) { margin-top: 10px; font-size: 13px; color: var(--desk-muted); }
+
+.aevra-terminal .wallet-menu {
+  width: 196px;
+  max-width: calc(100vw - 16px);
+  border: var(--rule);
+  background: var(--desk-panel);
+  color: var(--desk-ink);
+}
+.aevra-terminal .wallet-menu [data-slot="menu-item"] {
+  min-height: 38px;
+  justify-content: space-between;
+  padding-inline: 10px;
+  color: inherit;
+  cursor: pointer;
+}
+.aevra-terminal .wallet-menu [data-highlighted] { background: var(--desk-wash); }
+.aevra-terminal .wallet-menu [data-slot="menu-separator"] { background: var(--desk-line); }
+.aevra-terminal .wallet-menu [role="status"]:not(:empty) {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--desk-muted);
 }

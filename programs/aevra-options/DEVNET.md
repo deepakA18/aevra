@@ -71,11 +71,21 @@ Railway supports private service domains and release-time database migrations. [
 
 Choose `frontend/` as the root, Vite as the framework, `bun run build` as the build command, and `dist/` as the output. Set `VITE_API_URL=https://<your-railway-api-domain>`. For Privy, set `VITE_PRIVY_APP_ID` and register the Vercel origin in that app. With the app ID omitted, the desk uses installed Solana Wallet Standard wallets. If supplying `VITE_DEVNET_RPC`, use a browser-accessible devnet endpoint. Browser variables are public. Open `/app/devnet` to trade calls or puts. [Vercel Vite configuration](https://vercel.com/docs/frameworks/frontend/vite)
 
-A tester needs devnet SOL for rent and fees and the mint listed in the manifest. Use the Solana devnet faucet for SOL. To issue 100 test USDC from a local checkout with the maker key, run
+### USDA faucet
+
+Open `/app/devnet/faucet` or choose **Deposit → Open faucet**. Get fee SOL from the [Solana faucet](https://faucet.solana.com/), connect a wallet and mint 1,000 mock USDA. USDA is Aevra’s existing six-decimal devnet collateral mint listed in the manifest. The wallet’s associated token account is also its available trading balance.
+
+The wallet pays transaction fees and first-claim rent for its token account and an eight-byte program-owned receipt. Instruction 8 checks the signing wallet, its canonical receipt and token account, and the Solana clock. The mint and next eligible timestamp update atomically. Another claim becomes valid 86,400 seconds later. The limit applies independently to each wallet.
+
+The public faucet was activated on December 3, 2026. The verified SBPF v3 release has SHA-256 `acd04d1de14e7c081c914ff38db427cf4821236e584290aa7f0126b4d662bbd9`. A claim prepared through the API simulated a 1,000 USDA increase in the receiving wallet on devnet. Both setup transactions finalized. [Program upgrade](https://explorer.solana.com/tx/3dae24mKtnm4N85W4vswffHzgm3S35qfRGP5JPaZyyEY4MhJf1qKDREHuenwX5pXWezaeqH35oajv8GGmVwo1eKT?cluster=devnet) · [Faucet activation](https://explorer.solana.com/tx/2JeX7XFUefPppd23bCwo26tQkKnxtVknumQSG2ZvYHWVDqcT4h6FSHGf9SuAhD2byKue5eXxhH9FtumktbVFNAzr?cluster=devnet)
+
+For a new devnet deployment, deploy the faucet-capable program first, then run the following command from the repository root with the configured maker and devnet fee payer. It simulates setup and a claim before activating issuance. Re-running it reports the active authority.
 
 ```sh
-python -m engine.capped_maker tokens --payer .keys/phoenix-maker/worker-payer.json --wallet <buyer-public-key> --units 100
+python -m engine.capped_maker enable-faucet --payer ~/.config/solana/id.json
 ```
+
+Activation sets the existing mint authority to a classic SPL Token 1-of-2 multisig containing the original maker and the program’s faucet PDA. The maker retains its operator issuance and authority rotation capability. The API prepares and simulates unsigned claims without holding either signer’s key. The frontend and API must both include the faucet routes.
 
 Confirm a fresh quote, sign the buy, reload, close and check the portfolio receipt. For pending submissions the browser records the signed bytes before broadcast and retries the same transaction. The operator indexer reconciles finalized fills in PostgreSQL. The paper desk remains accessible at `/app/paper`.
 

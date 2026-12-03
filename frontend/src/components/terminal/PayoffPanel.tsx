@@ -103,11 +103,11 @@ function ContractInfo({ row, analytics, now }: Omit<Props, "quantity">) {
     ],
     [
       "Gross close / contract",
-      observed ? fmt(grossClosePrice(row)) + " USDC" : "—",
+      observed ? fmt(grossClosePrice(row)) + " USDA" : "—",
     ],
     [
       "Last ask / contract",
-      observed && row.revision ? fmt(row.ask) + " USDC" : "—",
+      observed && row.revision ? fmt(row.ask) + " USDA" : "—",
     ],
     [
       "Move to breakeven",

@@ -1,10 +1,10 @@
 # Aevra
 
-Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps on mainnet**. Signed orders and token transfers are restricted to **Solana devnet**. The paper desk simulates fills using the mainnet book. The private option ledger currently lives in PostgreSQL. The funded devnet desk adjusts entry asks to the maker’s net option delta per underlying. Each position escrows its maximum payout in test USDC. Running the separate perp hedge pilot requires a compatible venue and liquidity. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
+Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps on mainnet**. Signed orders and token transfers are restricted to **Solana devnet**. The paper desk simulates fills using the mainnet book. The private option ledger currently lives in PostgreSQL. The funded devnet desk adjusts entry asks to the maker’s net option delta per underlying. Each position escrows its maximum payout in mock USDA. Running the separate perp hedge pilot requires a compatible venue and liquidity. The inherited trading terminal uses Pacifica. Its imported baseline is [Perennia at 086715a](https://github.com/deepakA18/perennia-local/commit/086715af25cbd3215f00f76d261b6c1ad824af5a).
 
 ## Trade on Solana devnet
 
-Open `/app` or `/app/devnet` for the funded options desk. Trade and Portfolio share the connected wallet. It reads Phoenix references for ten underlyings and settles capped calls and puts in test USDC. The maker must be running for fresh quotes. A browser SOL buy and close and forty trades across all twenty series finalized on public devnet. The standalone paper desk is at `/app/paper`. [Vercel and Railway setup, contract terms and public receipts](programs/aevra-options/DEVNET.md)
+Open `/app` or `/app/devnet` for the funded options desk. Trade and Portfolio share the connected wallet. It reads Phoenix references for ten underlyings and settles capped calls and puts in mock USDA. Visit `/app/devnet/faucet` for devnet SOL and a 1,000 USDA claim per wallet every 24 hours. The maker must be running for fresh quotes. A browser SOL buy and close and forty trades across all twenty series finalized on public devnet. The standalone paper desk is at `/app/paper`. [Vercel and Railway setup, contract terms and public receipts](programs/aevra-options/DEVNET.md)
 
 ## Phoenix SOL snapshot
 

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -39,11 +40,33 @@ interface ThemeStore {
   toggle: () => void;
 }
 
+let themeTransition: ViewTransition | undefined;
+
 export const useThemeStore = create<ThemeStore>()(
   persist(
     (set) => ({
-      mode: /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio))?\/?$/.test(location.pathname) ? 'dark' : 'light',
-      toggle: () => set((s) => ({ mode: s.mode === 'light' ? 'dark' : 'light' })),
+      mode: /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|faucet))?\/?$/.test(location.pathname) ? 'dark' : 'light',
+      toggle: () => {
+        const switchMode = () => set(s => ({ mode: s.mode === 'light' ? 'dark' : 'light' }));
+        const root = document.documentElement;
+        root.classList.add('theme-wipe');
+        if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          flushSync(switchMode);
+          // Resolve the new palette before restoring normal component transitions.
+          void root.offsetWidth;
+          root.classList.remove('theme-wipe');
+          return;
+        }
+
+        const transition = document.startViewTransition(() => flushSync(switchMode));
+        themeTransition = transition;
+        void transition.finished.finally(() => {
+          if (themeTransition === transition) {
+            root.classList.remove('theme-wipe');
+            themeTransition = undefined;
+          }
+        });
+      },
     }),
     { name: 'app-theme' },
   ),

@@ -34,6 +34,7 @@ Instruction data begins with a one-byte opcode, followed by little-endian u64 fi
 | 5 | Post maker quote | premium per unit, size, expiry in Unix seconds |
 | 6 | Open position | expected quote revision, quantity |
 | 7 | Close position | minimum net proceeds |
+| 8 | Claim 1,000 mock USDA for the signing wallet | none |
 
 ## Runtime verification
 
@@ -69,6 +70,8 @@ From the repository root with project Python dependencies and the Solana SBF too
 cargo build-sbf --manifest-path programs/aevra-options/Cargo.toml
 PYTHONPATH=. .venv/bin/python -m pytest -q programs/aevra-options/tests
 ```
+
+The pinned Python LiteSVM runs the default v0 test build. Build the public devnet release with `cargo build-sbf --arch v3 --manifest-path programs/aevra-options/Cargo.toml`. The claim uses a wallet-funded receipt and the desk’s existing collateral mint. [Faucet setup](DEVNET.md#usda-faucet)
 
 To run a separate public devnet demonstration, pass a funded devnet fee payer. The script creates an isolated test mint, maker, buyer, publisher and two SOL series. Its signed observations deliberately exercise the call ceiling and the put's zero-spot boundary. The script verifies the devnet genesis, checks post-trade token balances and waits for finality. It keeps test actors and a transaction journal beneath the ignored `.keys/` directory. [Devnet verification script](../../scripts/verify_capped_devnet.py)
 

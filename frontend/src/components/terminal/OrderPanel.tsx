@@ -1,34 +1,45 @@
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
 import { Modal } from "./Modal";
-import { fmt, title, valid, type Row, type Analytics } from "./model";
+import { fmt, title, valid, type Row, type Account } from "./model";
 
 type Props = {
   row: Row;
   rows: Row[];
-  select: (s: string) => void;
+  strikeText?: string;
+  select: (address: string, strikeText?: string) => void;
   qty: number;
   setQty: (n: number) => void;
   owner?: string;
-  cash?: number;
+  account: Account | null;
+  manage: () => void;
+  deposit: () => void;
   blocked: boolean;
-  analytics: Analytics | null;
   buy: () => void;
   wallet: () => void;
 };
+
+function strikeInMicros(text: string) {
+  if (!/^(?:\d+(?:\.\d{0,6})?|\.\d{1,6})$/.test(text)) return undefined;
+  const [whole, fraction = ""] = text.split(".");
+  const micros = Number(whole + fraction.padEnd(6, "0"));
+  return Number.isSafeInteger(micros) && micros > 0 ? micros : undefined;
+}
+
 export function OrderPanel({
   row,
   rows,
+  strikeText,
   select,
   qty,
   setQty,
   owner,
-  cash,
+  account,
+  manage,
+  deposit,
   blocked,
-  analytics,
   buy,
   wallet,
 }: Props) {
@@ -39,22 +50,24 @@ export function OrderPanel({
     ask: number;
     owner: string;
   } | null>(null);
-  const sides = rows
-    .filter((s) => Boolean(s.cap) === Boolean(row.cap))
-    .sort((a, b) => a.strike - b.strike);
-  const fresh = valid(row),
-    sizeOK = Number.isSafeInteger(qty) && qty > 0 && qty <= row.capacity;
-  const insufficient = cash !== undefined && row.ask * qty > cash;
-  const allowed =
-    fresh && sizeOK && !blocked && !insufficient && cash !== undefined;
-  const greek = analytics?.greeks[row.address];
-  const freshGreek =
-    greek &&
-    greek.observed <= Date.now() / 1000 &&
-    Date.now() / 1000 - greek.observed <= 60;
+  const strikeHint = useId();
+  const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
+  const fresh = listed && valid(row);
+  const wholeSize = Number.isSafeInteger(qty) && qty > 0;
+  const sizeOK = wholeSize && qty <= row.capacity;
+  const cash = account?.cash;
+  const capacity = fresh ? row.capacity : 0;
+  const maxSize = cash === undefined ? 0 : Math.min(capacity,
+    row.ask > 0 ? Math.floor(cash / row.ask) : capacity);
+  const position = account?.positions.reduce((sum, p) =>
+    sum + (p.series === row.address ? p.quantity : 0), 0);
+  const insufficient = cash !== undefined && wholeSize && qty * row.ask > cash;
+  const allowed = fresh && sizeOK && qty <= maxSize && cash !== undefined && !blocked;
+  const needsDeposit = fresh && sizeOK && insufficient;
   const same =
     review?.address === row.address &&
     review.revision === row.revision &&
+    review.ask === row.ask &&
     review.qty === qty &&
     review.owner === owner;
   return (
@@ -63,11 +76,11 @@ export function OrderPanel({
         <AssetIcon symbol={row.symbol} />
         <div>
           <strong>
-            {row.symbol} ${fmt(row.strike)} {row.cap ? "Call" : "Put"}
+            {listed ? title(row) : row.symbol + (row.cap ? " Call" : " Put")}
           </strong>
-          <small>
+          {listed && <small>
             {row.cap ? "Capped at $" + fmt(row.cap) : "Standard put"}
-          </small>
+          </small>}
         </div>
       </div>
       <div className="switch">
@@ -93,127 +106,80 @@ export function OrderPanel({
           );
         })}
       </div>
-      <div className="order-fields">
-        <label>
-          Strike (USD)
-          <select value={row.address} onChange={(e) => select(e.target.value)}>
-            {sides.map((s) => (
-              <option value={s.address} key={s.address}>
-                ${fmt(s.strike)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Size in {row.symbol}
-          <span className="quantity">
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={Number.isNaN(qty) ? "" : qty}
-              onChange={(e) => setQty(e.target.valueAsNumber)}
-            />
-          </span>
-        </label>
-        <div className="size-stepper">
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Decrease quantity"
-            disabled={!(qty > 1)}
-            onClick={() => setQty(Math.max(1, Math.floor(qty) - 1))}
-          >
-            <Minus size={14} />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Increase quantity"
-            disabled={!fresh || qty >= row.capacity}
-            onClick={() =>
-              setQty(
-                Math.min(
-                  row.capacity,
-                  Number.isFinite(qty) ? Math.floor(qty) + 1 : 1,
-                ),
-              )
-            }
-          >
-            <Plus size={14} />
-          </Button>
+      <dl className="ticket-account">
+        <div><dt>Available to trade</dt><dd>{cash == null ? "—" : fmt(cash, 2) + " USDA"}</dd></div>
+        <div>
+          <dt>Position at this strike</dt>
+          <dd>{!listed || position == null ? "—" : position.toLocaleString() + " " + row.symbol}
+            {listed && !!position && <button className="manage-position" onClick={manage}>Manage</button>}
+          </dd>
+        </div>
+      </dl>
+      <label className="ticket-field">
+        <span>Strike price</span>
+        <span className="ticket-value">
+          <input type="text" inputMode="decimal" autoComplete="off" aria-label="Strike price in USD"
+            aria-invalid={!listed} aria-describedby={listed ? undefined : strikeHint}
+            value={strikeText ?? String(row.strike / 1e6)}
+            onChange={e => {
+              const text = e.target.value;
+              const strike = strikeInMicros(text);
+              const match = rows.find(s => s.strike === strike && Boolean(s.cap) === Boolean(row.cap));
+              select(match?.address ?? row.address, text);
+            }}
+            onBlur={() => { if (listed && strikeText !== undefined) select(row.address); }} />
+          <span>USD</span>
+        </span>
+      </label>
+      {!listed && <p className="note" id={strikeHint}>Enter a listed {row.cap ? "call" : "put"} strike from Strikes.</p>}
+      <label className="ticket-field">
+        <span>Size</span>
+        <span className="ticket-value">
+          <input type="number" min="0" step="1" aria-label={`Size in ${row.symbol}`}
+            value={Number.isFinite(qty) ? qty : ""}
+            onChange={e => setQty(e.target.valueAsNumber)} />
+          <span>{row.symbol}</span>
+        </span>
+      </label>
+      <div className="ticket-allocation">
+        <input type="range" min="0" max={maxSize || 1} step="1"
+          value={wholeSize ? Math.min(qty, maxSize) : 0}
+          aria-label="Order size" aria-valuetext={`${wholeSize ? Math.min(qty, maxSize) : 0} of ${maxSize} contracts`}
+          disabled={!maxSize || blocked} onChange={e => setQty(e.target.valueAsNumber)} />
+        <div className="ticket-presets">
+          {[0, 25, 50, 75, 100].map(percent => {
+            const size = Math.floor(maxSize * (percent / 100));
+            return <Button variant="ghost" key={percent} disabled={!maxSize || blocked || (size === 0 && percent > 0)}
+              title={`${size} whole contracts`} onClick={() => setQty(size)}>{percent}%</Button>;
+          })}
         </div>
       </div>
-      <div className="availability">
-        {fresh ? row.capacity : 0} contracts available · 1 {row.symbol} each
-      </div>
-      <FundingPanel
-        row={row}
-        quantity={Number.isSafeInteger(qty) && qty > 0 ? qty : 0}
-      />
-      {!fresh ? (
-        <p className="note">
-          {row.touched
-            ? "Call ceiling reached."
-            : "Waiting for a fresh maker quote."}
-        </p>
+      {listed && <FundingPanel row={row} quantity={wholeSize ? qty : 0} />}
+      {!listed ? null : !fresh ? (
+        <p className="note">{row.touched ? "Payout boundary reached." : "Waiting for a fresh maker quote."}</p>
+      ) : !capacity ? (
+        <p className="note">Maker size is currently unavailable.</p>
       ) : !sizeOK ? (
-        <p className="note">Choose a whole quantity within available size.</p>
+        <p className="note">Enter 1–{capacity.toLocaleString()} whole contracts.</p>
       ) : insufficient ? (
-        <p className="note">Available test USDC is below the entry premium.</p>
+        <p className="note">The entry premium exceeds your available USDA.</p>
+      ) : owner && !account ? (
+        <p className="note">Waiting for your wallet balance.</p>
       ) : null}
-      <Button
-        className="primary"
-        disabled={!!owner && !allowed}
-        onClick={() =>
-          owner
-            ? setReview({
-                address: row.address,
-                revision: row.revision,
-                qty,
-                ask: row.ask,
-                owner,
-              })
-            : wallet()
-        }
-      >
-        {owner ? "Review order" : "Connect wallet"}
+      <Button className="primary" disabled={!!owner && (blocked || (!allowed && !needsDeposit))}
+        onClick={() => {
+          if (!owner) wallet();
+          else if (needsDeposit) deposit();
+          else if (allowed) setReview({ address: row.address, revision: row.revision, qty, ask: row.ask, owner });
+        }}>
+        {!owner ? "Connect wallet" : needsDeposit ? "Deposit USDA" : "Review order"}
       </Button>
-      <details>
-        <summary>Contract details &amp; Greeks</summary>
-        <dl className="ledger">
-          <div>
-            <dt>Maximum gross / unit</dt>
-            <dd>{fmt(row.cap ? row.cap - row.strike : row.strike)} USDC</dd>
-          </div>
-          {!!row.cap && (
-            <div>
-              <dt>Call ceiling</dt>
-              <dd>${fmt(row.cap)}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Long delta / unit</dt>
-            <dd>{freshGreek ? greek.delta.toFixed(4) : "Unavailable"}</dd>
-          </div>
-          <div>
-            <dt>Gamma / $1 move</dt>
-            <dd>{freshGreek ? greek.gamma.toPrecision(4) : "Unavailable"}</dd>
-          </div>
-          {freshGreek && (
-            <div>
-              <dt>Greeks as of</dt>
-              <dd>{new Date(greek.observed * 1000).toLocaleTimeString()}</dd>
-            </div>
-          )}
-        </dl>
-      </details>
       {review && (
         <Modal title="Review order" close={() => setReview(null)}>
           <p className="instrument">{title(row)}</p>
           <p>
             {review.qty} contract{review.qty === 1 ? "" : "s"} · Reviewed
-            premium {fmt(review.ask * review.qty)} test USDC
+            premium {fmt(review.ask * review.qty, 2)} USDA
           </p>
           <p className="note">
             Funding varies with the mark and is collected on close. Your wallet
@@ -232,8 +198,8 @@ export function OrderPanel({
               buy();
             }}
           >
-            Buy {row.cap ? "call" : "put"} for {fmt(review.ask * review.qty)}{" "}
-            USDC
+            Buy {row.cap ? "call" : "put"} for {fmt(review.ask * review.qty, 2)}{" "}
+            USDA
           </Button>
         </Modal>
       )}
