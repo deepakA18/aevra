@@ -163,8 +163,8 @@ function FadeIn({ children, delay=0, y=20 }: { children:React.ReactNode; delay?:
 
 /* ── Feature data ── */
 const FEATURES = [
-  { Art:InfinityArt, title:'Everlasting Options', desc:'No expiry, no rollovers. Positions persist with continuous funding.' },
-  { Art:SurfaceArt, title:'Hedge risk', desc:'Compare the operator’s option delta with its simulated Phoenix fills.' },
+  { Art:InfinityArt, title:'No expiry', desc:'Positions stay open with continuous funding.' },
+  { Art:SurfaceArt, title:'Payoff preview', desc:'See how a change in the underlying price affects your trade.' },
   { Art:ButterflyArt, title:'SOL strategies', desc:'Compare the premiums and funding of listed calls and puts.' },
   { Art:ShieldArt, title:'Paper portfolio', desc:'Review simulated USDC, open positions and settled trades.' },
 ];
@@ -211,7 +211,6 @@ export default function LandingPage() {
             }}>
               {mode === 'light' ? <Moon size={14}/> : <Sun size={14}/>}
             </button>
-            <a href="/app/devnet/protect" style={{ color: t.ink }}>Protect my SOL</a>
             <a href="/app/devnet" className="launch-btn" style={{
               fontFamily:MONO, fontSize:11, fontWeight:600, letterSpacing:'0.04em',
               padding:'8px 18px', borderRadius:0, textDecoration:'none', marginLeft:4,
@@ -253,8 +252,7 @@ export default function LandingPage() {
           <div style={{ position:'relative', zIndex:2, padding:'14vh 32px 0', textAlign:'center' }}>
             <FadeIn>
               <h1 style={{ fontFamily:SERIF, fontSize:'clamp(34px,5.8vw,62px)', fontWeight:400, letterSpacing:'-0.015em', lineHeight:1.12, margin:'0 0 22px', color:t.ink, transition:'color 0.4s' }}>
-                The Everlasting
-                <br/><span style={{ color:CYAN }}>Options</span> Protocol
+                <span style={{ color:CYAN }}>Options</span> on Solana
               </h1>
             </FadeIn>
             <FadeIn delay={80}>
@@ -287,7 +285,7 @@ export default function LandingPage() {
           <FadeIn>
             <span style={{ fontFamily:MONO, fontSize:10, color:CYAN, letterSpacing:'0.22em', display:'block', marginBottom:18 }}>AEVRA</span>
             <p style={{ fontFamily:SERIF, fontSize:'clamp(15px,1.7vw,18px)', fontWeight:400, fontStyle:'italic', color:t.muted, lineHeight:1.85, margin:'0 auto 32px', maxWidth:520, transition:'color 0.4s' }}>
-              Everlasting options give traders long-term options exposure without the effort, risk, or expense of rolling positions.
+              Traders can hold calls and puts without rolling their positions.
             </p>
           </FadeIn>
           <FadeIn delay={60}>

@@ -1,12 +1,15 @@
 """Provision and operate the Phoenix-priced Aevra devnet maker and ceiling keeper."""
 
 import argparse
+import fcntl
 import json
 import logging
 import os
 import time
 from collections import defaultdict
+from itertools import groupby
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import httpx
 from solana.rpc.types import TxOpts
@@ -26,12 +29,14 @@ from spl.token.instructions import get_associated_token_address as ata
 
 from engine.capped_pricing import (
     RETURN_HOURS,
+    Series,
     bounded_mark,
     candle_window,
     model_volatility,
     realized_volatility,
+    strike_ladder,
 )
-from exchange.capped_market import PROGRAM, Market, devnet_rpc, manifest_path
+from exchange.capped_market import PROGRAM, Market, devnet_rpc, manifest_path, owned
 from exchange.capped_options import (
     ASSETS,
     SERIES_SPACE,
@@ -114,7 +119,7 @@ def phoenix(symbol):
     return spot, snap["timestamp_ms"] // 1000
 
 
-def volatility(symbol, as_of):
+def hourly_candles(symbol, as_of):
     start, end = candle_window(as_of)
     r = httpx.get(
         f"https://perp-api.phoenix.trade/v1/candles/{symbol}",
@@ -127,7 +132,11 @@ def volatility(symbol, as_of):
         timeout=10,
     )
     r.raise_for_status()
-    return model_volatility(symbol, realized_volatility(r.json(), as_of))
+    return r.json()
+
+
+def volatility(symbol, as_of):
+    return model_volatility(symbol, realized_volatility(hourly_candles(symbol, as_of), as_of))
 
 
 def cached_model_volatility(symbol, observed, cache):
@@ -196,7 +205,78 @@ def init(args):
         "mint": str(c.mint),
         "series": addresses,
     }
-    manifest_path().write_text(json.dumps(config, indent=2) + "\n")
+    save_listings(config, addresses)
+
+
+def save_listings(deployment, addresses):
+    path = manifest_path()
+    # Lock the persistent directory; the manifest inode changes on atomic replace.
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        current = json.loads(path.read_text()) if path.exists() else dict(deployment)
+        if any(current[k] != deployment[k] for k in ("program", "genesis", "mint", "vault")):
+            raise ValueError("Deployment changed during provisioning")
+        current["series"] = list(dict.fromkeys([*current["series"], *addresses]))
+        with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+            json.dump(current, out, indent=2)
+            out.write("\n")
+            os.fchmod(out.fileno(), 0o644)
+        os.replace(out.name, path)
+    finally:
+        os.close(directory)
+
+
+def expand(args):
+    m = Market()
+    payer = worker_key("PAYER", args.payer)
+    maker = worker_key("MAKER", args.keys / "maker.json")
+    rows = m.snapshot()[3]
+    for symbol in args.symbols:
+        listed = [s for s in rows if s.symbol == symbol]
+        if not listed:
+            raise ValueError(f"Initialize {symbol} before expanding")
+        existing = {(s.strike, s.cap) for s in listed}
+        for strike in strike_ladder(listed[0].strike):
+            caps = [cap for cap in (2 * strike, 0) if (strike, cap) not in existing]
+            if not caps:
+                continue
+            keys = [
+                actor(args.keys, f"{symbol}-{strike}-{'call' if cap else 'put'}") for cap in caps
+            ]
+            accounts = m.rpc.get_multiple_accounts([k.pubkey() for k in keys]).value
+            ixs, signers = [], []
+            for key, cap, account in zip(keys, caps, accounts, strict=True):
+                if account:
+                    s = Series.decode(key.pubkey(), owned(account), m.client.vault)
+                    if (s.symbol, s.strike, s.cap) != (symbol, strike, cap):
+                        raise ValueError("Series account has different terms")
+                else:
+                    ixs.extend(
+                        [
+                            allocate(m.rpc, payer.pubkey(), key.pubkey(), SERIES_SPACE, PROGRAM),
+                            m.client.create_series(
+                                key.pubkey(), maker.pubkey(), symbol, strike, put=not cap
+                            ),
+                        ]
+                    )
+                    signers.append(key)
+            if ixs:
+                print(symbol, strike, send(m.rpc, payer, ixs, maker, *signers), flush=True)
+            save_listings(m.config, [str(k.pubkey()) for k in keys])
+
+
+def quote_batches(ixs):
+    # Keep a contract's observation and quote atomic inside a legacy Solana packet.
+    batch = []
+    for _, group in groupby(ixs, key=lambda ix: ix.accounts[0].pubkey):
+        pair = list(group)
+        if len(batch) + len(pair) > 8:
+            yield batch
+            batch = []
+        batch.extend(pair)
+    if batch:
+        yield batch
 
 
 def issue_test_cash(args):
@@ -270,7 +350,7 @@ def inventory_quote(mark, maximum, delta, book_delta, held):
 def tick(m, payer, maker, publisher, cache, symbols):
     now, free, _, rows = m.snapshot()
     positions = m.positions()
-    for signature in settle_touched(m, payer, rows, positions):
+    for signature in settle_touched(m, payer, [s for s in rows if s.symbol in symbols], positions):
         log.info("Ceiling settled %s", signature)
     held = defaultdict(int)
     for p in positions:
@@ -333,13 +413,13 @@ def tick(m, payer, maker, publisher, cache, symbols):
                             observed + 60,
                         )
                     )
-            if ixs:
+            for batch in quote_batches(ixs):
                 signers = [
                     signer
                     for tag, signer in ((4, publisher), (5, maker))
-                    if any(ix.data[0] == tag for ix in ixs)
+                    if any(ix.data[0] == tag for ix in batch)
                 ]
-                results[symbol] = send(m.rpc, payer, ixs, *signers)
+                results[symbol] = send(m.rpc, payer, batch, *signers)
         except Exception as exc:
             log.warning("%s unavailable: %s", symbol, exc)
     return results
@@ -347,7 +427,7 @@ def tick(m, payer, maker, publisher, cache, symbols):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["init", "tick", "run", "tokens", "keeper"])
+    parser.add_argument("mode", choices=["init", "expand", "tick", "run", "tokens", "keeper"])
     parser.add_argument("--payer", type=Path)
     parser.add_argument("--keys", type=Path, default=DEFAULT_KEYS)
     parser.add_argument("--symbols", nargs="+", choices=ASSETS, default=list(ASSETS))
@@ -356,6 +436,8 @@ def main():
     args = parser.parse_args()
     if args.mode == "init":
         return init(args)
+    if args.mode == "expand":
+        return expand(args)
     if args.mode == "tokens":
         return print(issue_test_cash(args))
     m = Market()

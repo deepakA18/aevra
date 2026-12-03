@@ -17,6 +17,17 @@ SOL_VOL_FLOOR = 0.40
 DEFAULT_VOL_FLOOR = 0.35
 
 
+def strike_ladder(anchor):
+    """Forty fixed micro-USDC strikes around the market's original listed strike."""
+    if anchor <= 0:
+        raise ValueError("Expected a positive strike")
+    target_step = max(1, (anchor + 50) // 100)
+    magnitude = 10 ** (len(str(target_step)) - 1)
+    step = min((n * magnitude for n in (1, 2, 5, 10)), key=lambda n: abs(n - target_step))
+    first = anchor - min(19, (anchor - 1) // step) * step
+    return [first + i * step for i in range(40)]
+
+
 @dataclass(frozen=True)
 class Series:
     address: str
@@ -56,6 +67,10 @@ class Series:
             self.maximum, max(0, self.spot - self.strike if self.cap else self.strike - self.spot)
         )
 
+    @property
+    def gross_close_price(self):
+        return self.maximum if self.touched else max(self.mark, self.intrinsic())
+
     def index(self, now):
         elapsed = max(0, min(now, self.observed + 60) - self.updated_at)
         return (
@@ -75,7 +90,7 @@ class Series:
         return quote_capacity(self.strike, self.cap, self.ask, free, self.remaining)
 
     def proceeds(self, quantity, entry_index, now):
-        gross = quantity * (self.maximum if self.touched else max(self.mark, self.intrinsic()))
+        gross = quantity * self.gross_close_price
         fee = min(gross, (self.index(now) - entry_index) * quantity // 86400)
         return gross - fee, fee
 
@@ -102,33 +117,56 @@ class Position:
         )
 
 
-def bounded_mark(spot, strike, cap, sigma):
+def _bounded_time_value(spot, strike, cap, sigma):
     """Zero-drift lognormal spot, exponential one-day funding horizon, immediate cap redemption.
 
     The continuation equation is sigma² S² V'' / 2 = 365 (V - intrinsic).
     Match value and slope at K and enforce V(U)=U-K at the call ceiling.
-    Return integer fair mark and delta per underlying unit.
+    Return the unrounded premium above intrinsic and delta per underlying unit.
     """
     if spot < 0 or strike <= 0 or (cap and cap <= strike) or not math.isfinite(sigma) or sigma <= 0:
         raise ValueError("Invalid option terms")
     if not spot:
-        return (0, 0.0) if cap else (strike, -1.0)
+        return (0, 0.0) if cap else (0, -1.0)
     if cap and spot >= cap:
-        return cap - strike, 0.0
+        return 0, 0.0
     beta = (1 + math.sqrt(1 + 8 * 365 / sigma**2)) / 2
     alpha = 1 - beta
     exponent = beta if spot < strike else alpha
     time_value = strike / (beta - alpha) * (spot / strike) ** exponent
-    intrinsic = max(0, spot - strike if cap else strike - spot)
     delta = (int(spot >= strike) if cap else -int(spot < strike)) + exponent * time_value / spot
     if cap:
         at_cap = strike / (beta - alpha) * (cap / strike) ** alpha
         correction = at_cap * (spot / cap) ** beta
         time_value -= correction
         delta -= beta * correction / spot
-    return min(
-        cap - strike if cap else strike, max(intrinsic, round(intrinsic + time_value))
-    ), delta
+    return time_value, delta
+
+
+def bounded_mark(spot, strike, cap, sigma):
+    time_value, delta = _bounded_time_value(spot, strike, cap, sigma)
+    intrinsic = max(0, spot - strike if cap else strike - spot)
+    maximum = cap - strike if cap else strike
+    return min(maximum, max(intrinsic, round(intrinsic + time_value))), delta
+
+
+def bounded_greeks(spot, strike, cap, sigma):
+    """Long, per-contract sensitivities in USD and one-percentage-point vol units."""
+    value, delta = _bounded_time_value(spot, strike, cap, sigma)
+    # The funding equation gives gamma directly, including close to the call ceiling.
+    gamma = 2 * 365 * value * 1e6 / (sigma * spot) ** 2 if spot else 0.0
+    # Differentiate the unrounded time premium. Intrinsic is constant in volatility.
+    h = sigma * 0.001
+    low, low_delta = _bounded_time_value(spot, strike, cap, sigma - h)
+    high, high_delta = _bounded_time_value(spot, strike, cap, sigma + h)
+    return dict(
+        delta=delta,
+        gamma=gamma,
+        vega=(high - low) / (2 * h) * 0.01 / 1e6,
+        volga=((high - value) + (low - value)) / h**2 * 0.01**2 / 1e6,
+        vanna=(high_delta - low_delta) / (2 * h) * 0.01,
+        theta=0.0,  # Stationary mark at fixed spot and volatility, before funding.
+    )
 
 
 def candle_window(as_of):

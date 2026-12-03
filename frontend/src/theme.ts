@@ -42,3 +42,11 @@ export const AMBER       = '#e08a00';
 /* Typography */
 export const MONO = "'JetBrains Mono', 'SFMono-Regular', 'Menlo', monospace";
 export const SANS = "'Outfit', system-ui, sans-serif";
+
+// Aevra's devnet workspace.
+export const deskTheme = {
+  '--desk-paper': '#0b0b0c', '--desk-panel': '#151516', '--desk-inset': '#232325',
+  '--desk-ink': '#f5f5f4', '--desk-muted': '#aaa9ad', '--desk-line': '#303033',
+  '--desk-accent': '#f4f4f2', '--desk-wash': '#313133', '--desk-chart': '#c9cbd0',
+  '--desk-gain': '#58de82', '--desk-loss': '#ff797d',
+} as const;

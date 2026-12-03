@@ -31,7 +31,7 @@ export type ChainPeriod = 'EV' | '1D' | '7D' | '30D';
 
 const STRIKE_COUNTS: ChainStrikeCount[] = [10, 20, 40];
 const PERIODS = [
-  { label: 'Everlasting', tag: 'EV' as ChainPeriod },
+  { label: 'No expiry', tag: 'EV' as ChainPeriod },
   { label: '1-Day',       tag: '1D' as ChainPeriod },
   { label: '7-Day',       tag: '7D' as ChainPeriod },
   { label: '30-Day',      tag: '30D' as ChainPeriod },
@@ -458,7 +458,7 @@ const OptionChainPanel = React.memo(function OptionChainPanel({
           <div className="chain-loading-overlay">
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div className="chain-spinner" />
-              <span className="chain-loading-label">LOADING CHAIN…</span>
+              <span className="chain-loading-label">LOADING STRIKES…</span>
             </div>
           </div>
         )}

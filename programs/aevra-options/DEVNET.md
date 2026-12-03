@@ -1,8 +1,18 @@
 # Phoenix-priced devnet release
 
-The public desk uses the program, SPL test mint, maker vault and twenty series pinned in the [deployment manifest](devnet.json). The SOL, BTC, ETH, HYPE, ZEC, GOLD, SILVER, ANT, SPCX and NVDA series each cover one underlying unit. Strikes were set near the observed Phoenix price when the series opened. The call ceiling is twice the strike. All wallet signatures and token transfers target Solana devnet.
+The public desk uses the program, SPL test mint, maker vault and listed series pinned in the [deployment manifest](devnet.json). The SOL, BTC, ETH, HYPE, ZEC, GOLD, SILVER, ANT, SPCX and NVDA series each cover one underlying unit. Strikes were set near the observed Phoenix price when the series opened. The call ceiling is twice the strike. All wallet signatures and token transfers target Solana devnet.
+
+## Chart and strike listings
+
+The trading desk uses TradingView Lightweight Charts to display Phoenix **mark** candles and traded base volume. The browser reads the public candle endpoint every 15 seconds while the chart is mounted. Chart timeframes are independent of the hourly candles used by the volatility model.
+
+Each underlying has a 40-strike planning grid anchored at its original listed strike. The chain opens with the nearest 20 strikes and supports 10, 15, 20, 30, 40, or All. Unlisted rows show indicative model marks from the latest completed hourly candle when available. An order requires a listed series account, a fresh funded maker quote, and wallet review.
+
+After approving the devnet rent and fees, an operator can provision one market with `python -m engine.capped_maker expand --symbols SOL --payer <devnet-payer-keyfile>`. The command uses the original maker, creates missing call and put accounts, and updates the deployment manifest after each confirmed pair. Reuse the same keys directory on retry. Distribute the updated manifest and restart the API, maker, keeper, and indexer to load the new addresses. A listing becomes executable when the maker publishes a fresh quote with available capacity.
 
 ## Release evidence
+
+On December 3, 2026 the maker expanded SOL to 40 strikes from $62.50 through $82.00 in $0.50 increments. Each strike has one capped call and one put. All 39 expansion transactions confirmed, and a devnet account read verified all 80 SOL series against the maker vault. The nine other markets retain one call and put each. A subsequent simulation exercised quotes for the full SOL ladder in 20 batches. [Final SOL listing transaction](https://explorer.solana.com/tx/4dVGNq6REBpvyDRHfTM2DFeA4dXCwb8YXN67BUA19NF2TNf6Q4YCPPwvVQDro8fJDirjd52q7kK3S21XNGVA3bf4?cluster=devnet)
 
 On December 2, 2026 the maker deposited 1,000,000 units of its own six-decimal devnet test mint. The acceptance buyer opened and closed both option types on each market through the same instruction preparation code used by the browser. All forty signatures finalized. Signed Phoenix-derived observations supplied the prices throughout these trades. The browser additionally bought and closed a SOL put with a separate Wallet Standard test wallet, reconnecting after reload and reading finalized history. [Browser purchase](https://explorer.solana.com/tx/2X45fZDyAeGk12KN3yvJJbW4EQ7DKqDTLfx4PLeRrwjDN8mTYKbHAhHkoyHDRNSsJtnvFLEdHm6yCiSEfUZt3fBf?cluster=devnet) · [Browser close](https://explorer.solana.com/tx/5RV1Ptm1yGgs7bDSyRDF26zz5D8EZow6JtCZsQUWJqH6jR5r6DoVnman58AnbtSdhxoeT39Vo9ukoG7oUMekhkwk?cluster=devnet)
 
@@ -59,7 +69,7 @@ Railway supports private service domains and release-time database migrations. [
 
 ## Deploy on Vercel
 
-Choose `frontend/` as the root, Vite as the framework, `bun run build` as the build command, and `dist/` as the output. Set `VITE_API_URL=https://<your-railway-api-domain>`. For Privy, set `VITE_PRIVY_APP_ID` and register the Vercel origin in that app. With the app ID omitted, the desk uses installed Solana Wallet Standard wallets. If supplying `VITE_DEVNET_RPC`, use a browser-accessible devnet endpoint. Browser variables are public. Open `/app/devnet` or the guided `/app/devnet/protect` SOL put ticket. [Vercel Vite configuration](https://vercel.com/docs/frameworks/frontend/vite)
+Choose `frontend/` as the root, Vite as the framework, `bun run build` as the build command, and `dist/` as the output. Set `VITE_API_URL=https://<your-railway-api-domain>`. For Privy, set `VITE_PRIVY_APP_ID` and register the Vercel origin in that app. With the app ID omitted, the desk uses installed Solana Wallet Standard wallets. If supplying `VITE_DEVNET_RPC`, use a browser-accessible devnet endpoint. Browser variables are public. Open `/app/devnet` to trade calls or puts. [Vercel Vite configuration](https://vercel.com/docs/frameworks/frontend/vite)
 
 A tester needs devnet SOL for rent and fees and the mint listed in the manifest. Use the Solana devnet faucet for SOL. To issue 100 test USDC from a local checkout with the maker key, run
 
@@ -68,6 +78,12 @@ python -m engine.capped_maker tokens --payer .keys/phoenix-maker/worker-payer.js
 ```
 
 Confirm a fresh quote, sign the buy, reload, close and check the portfolio receipt. For pending submissions the browser records the signed bytes before broadcast and retries the same transaction. The operator indexer reconciles finalized fills in PostgreSQL. The paper desk remains accessible at `/app/paper`.
+
+## Terminal verification
+
+The funded desk opens at `/app/devnet`. Portfolio opens at `/app/devnet/portfolio`. The chart shows completed Phoenix perp mark candles, while the reference price shows the latest oracle observation published on devnet. Each executable contract has a maker ask. The chain labels the volatility input as model vol. Open positions accrue funding until settlement.
+
+The production build completed the guided SOL purchase, recovered after an interrupted broadcast reply, displayed finalized maker exposure and closed the position from Portfolio. [Protect purchase](https://explorer.solana.com/tx/BfbWKW9iNLcekGkUzQhRBAUypf5omFUM6YtfxqfuB3tXSvcEhG5Qx4qPnCBnMrKTD8EjTCHye1hanoT2FJnryqq?cluster=devnet) · [Portfolio redemption](https://explorer.solana.com/tx/2NyYL9xA7qG2HEBhtzUPizKVAqaVAtZ4WXV1TsDdzJUPMAxSLYaZfbLTnSWe974MRDVb1fdRLVHXEndmUm5Aspgt?cluster=devnet)
 
 ## Reproduce the browser acceptance
 

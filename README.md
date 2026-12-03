@@ -4,7 +4,7 @@ Aevra reads ten underlying prices and SOL order-book depth from **Phoenix Perps 
 
 ## Trade on Solana devnet
 
-Open `/app/devnet` for the funded options desk. It reads Phoenix references for ten underlyings and settles capped calls and puts in test USDC. The maker must be running for fresh quotes. A browser SOL buy and close and forty trades across all twenty series finalized on public devnet. The standalone paper desk is at `/app/paper`. [Vercel and Railway setup, contract terms and public receipts](programs/aevra-options/DEVNET.md)
+Open `/app` or `/app/devnet` for the funded options desk. Trade and Portfolio share the connected wallet. It reads Phoenix references for ten underlyings and settles capped calls and puts in test USDC. The maker must be running for fresh quotes. A browser SOL buy and close and forty trades across all twenty series finalized on public devnet. The standalone paper desk is at `/app/paper`. [Vercel and Railway setup, contract terms and public receipts](programs/aevra-options/DEVNET.md)
 
 ## Phoenix SOL snapshot
 
@@ -51,9 +51,7 @@ To run the retry, restart, partial-fill and settlement tests, set `PHOENIX_PAPER
 
 ### Account and risk views
 
-- `/app/protect` sizes a paper put in whole SOL contracts.
 - `/app/paper/portfolio` shows cash, lots at indicative bids, signed ledger transfers and trade history. It includes funding accrued on the remaining contracts.
-- `/app/paper/risk` reports aggregate short option inventory, the hedge target, filled SOL and residual risk. The rebalancing journal includes the book slot used for each fill.
 - `/app/paper/analysis` compares hypothetical option legs, the bid/ask crossing cost, delta and projected funding at current rates.
 - `GET /api/paper/ledger` pages signed customer cash movements using `before`. `GET /api/paper/events` resumes after a durable event ID. Trade and fill notifications are committed with the underlying changes. Both endpoints use the verified Privy identity.
 
@@ -103,7 +101,7 @@ Apply Alembic through revision `20261201_0007` before starting the private proce
 
 Run `bun run pilot follow-book` with the pilot settings above to continuously size hedges from aggregate marked option delta and the observed SOL position. `bun run pilot sync-book` samples venue risk and queues at most one order. Both round toward zero in Phoenix base lots and apply the order and net limits. A superseded queued target is cancelled before signing. A confirmed fill must be reflected in a subsequent trader snapshot before the worker sizes another order. New buys require a recent healthy venue observation, customer cash, operator margin, executable depth and room within the maximum directional SOL exposure of the outstanding contracts. The worker reprices the book after a close and reduces its hedge accordingly.
 
-Build the private frontend with `VITE_PHOENIX_PILOT=true` and the pilot Privy app ID. Serve the private API under the same origin at `/api/pilot`. Under `/app/pilot`, use the ticket, `protect`, `analysis`, `portfolio` and `risk` screens. Protect requests a single put. Strategy analysis prices hypothetical legs. The portfolio accepts a withdrawal reservation and shows its custodian status.
+Build the private frontend with `VITE_PHOENIX_PILOT=true` and the pilot Privy app ID. Serve the private API under the same origin at `/api/pilot`. Under `/app/pilot`, use the ticket, `analysis` and `portfolio` screens. Strategy analysis prices hypothetical legs. The portfolio accepts a withdrawal reservation and shows its custodian status.
 
 #### Privy deposits and operator payouts
 
@@ -679,3 +677,9 @@ Each strategy analysis returns: net greeks, payoff curve, max loss, max profit, 
 - [Panoptic Whitepaper](https://arxiv.org/html/2204.14232)
 - [Block Scholes × Panoptic](https://www.blockscholes.com/research/block-scholes-x-panoptic-perpetual-option)
 - [Pacifica API Docs](https://pacifica.gitbook.io/docs/api-documentation/api)
+
+### TradingView on the Trade screen
+
+The Trade chart opens on Phoenix last-trade hourly candles. Switch to Mark Price in the same toolbar. Indicators, drawing tools and comparisons all use the selected Phoenix feed. Compare shows percentage changes from the first shared candle in the loaded history. The candle readout shows USDC turnover when Phoenix supplies it. The volume histogram uses units of the underlying. The bottom controls change the visible date range and price scale.
+
+To use TradingView’s built-in studies, drawing toolbar and Compare directly on Phoenix for all ten markets, supply Aevra’s authorized Advanced Charts distribution. Copy its complete `charting_library/` directory into `frontend/public/` before building and set `VITE_TRADINGVIEW_LIBRARY_PATH=/charting_library/` in the frontend build environment. Alternatively, set it to the HTTPS directory of your hosted distribution with CORS enabled. The directory must serve `charting_library.esm.js` and its matching assets. The Phoenix adapter supplies mark and last OHLC plus base-asset volume. [TradingView access and setup](https://www.tradingview.com/charting-library-docs/latest/quick-start/)

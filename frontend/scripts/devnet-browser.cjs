@@ -79,10 +79,21 @@ const key = Keypair.fromSecretKey(
       },
     );
     await page.goto(url.href);
-    await page
-      .getByRole("button", { name: "Connect Devnet acceptance" })
-      .click();
-    await page.getByRole("heading", { name: "Portfolio" }).waitFor();
+    async function connect() {
+      await page.getByRole("button", { name: "Wallet", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Connect Devnet acceptance" })
+        .click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    }
+    const nav = (name) =>
+      page
+        .getByRole("navigation", { name: "Workspace" })
+        .getByRole("link", { name, exact: true })
+        .click();
+    await connect();
+    await nav("Portfolio");
+
     let dropped = false;
     if (process.env.CHECK_LOST_REPLY === "1") {
       await page.route("https://api.devnet.solana.com/**", async (route) => {
@@ -109,9 +120,21 @@ const key = Keypair.fromSecretKey(
         await route.continue();
       });
     }
-    const close = page.getByRole("button", { name: /^Close · minimum/ });
+    const close = page
+      .getByRole("button", { name: "Close", exact: true })
+      .first();
+    await page.waitForFunction(
+      () =>
+        document.body.innerText.includes("No open positions.") ||
+        document.querySelector(".scroll-table tbody tr"),
+    );
     if (!(await close.count())) {
-      await page.getByRole("button", { name: /^Buy for/ }).click();
+      await nav("Trade");
+      await page.getByRole("button", { name: "Buy put", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Review order", exact: true })
+        .click();
+      await page.getByRole("button", { name: /^Buy put for/ }).click();
       if (process.env.CHECK_LOST_REPLY === "1") {
         await page
           .getByRole("button", { name: "Check pending transaction" })
@@ -123,10 +146,7 @@ const key = Keypair.fromSecretKey(
         );
         assert(dropped, await page.getByRole("status").textContent());
         await page.reload();
-        await page
-          .getByRole("button", { name: "Connect Devnet acceptance" })
-          .click();
-        await page.getByRole("heading", { name: "Order ticket" }).waitFor();
+        await connect();
         await page
           .getByRole("button", { name: "Check pending transaction" })
           .click();
@@ -143,20 +163,20 @@ const key = Keypair.fromSecretKey(
       );
     }
     await page.reload();
-    await page
-      .getByRole("button", { name: "Connect Devnet acceptance" })
-      .click();
+    await connect();
     await page.waitForFunction(
-      () => {
-        const match = document.body.textContent.match(
-          /Open contracts [1-9]\d* · Maker option delta ([^ ]+) SOL/,
-        );
-        return Number(match?.[1]) > 0;
+      async () => {
+        const response = await fetch("/api/devnet/risk");
+        if (!response.ok) return false;
+        const markets = await response.json();
+        return markets.some((market) => market.symbol === "SOL" && market.maker_delta > 0);
       },
       null,
-      { timeout: 60000 },
+      { timeout: 60000, polling: 2000 },
     );
+    await nav("Portfolio");
     await close.click();
+    await page.getByRole("button", { name: /^Close · minimum/ }).click();
     await page
       .getByText("Finalized on devnet.", { exact: false })
       .first()
@@ -168,9 +188,7 @@ const key = Keypair.fromSecretKey(
         .getAttribute("href"),
     );
     await page.reload();
-    await page
-      .getByRole("button", { name: "Connect Devnet acceptance" })
-      .click();
+    await connect();
     await page
       .getByText("No open positions.", { exact: false })
       .first()

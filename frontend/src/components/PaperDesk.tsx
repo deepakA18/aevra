@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { fetchJSON } from '../lib/api';
-import ProtectSol from './ProtectSol';
 import PilotDeposit from './PilotDeposit';
 import PilotWithdrawal from './PilotWithdrawal';
-import PilotRisk from './PilotRisk';
 import PaperAnalysis from './PaperAnalysis';
 import PaperLedger from './PaperLedger';
 import PaperPortfolio from './PaperPortfolio';
@@ -23,34 +21,14 @@ interface Ticket {
   expires_ms: number;
   hourly_rate: number;
 }
-interface Risk {
-  timestamp_ms: number;
-  oracle_price_usd: number;
-  operator_cash_micro: number;
-  operator_absorbed_micro: number;
-  contracts: { strike: number; kind: Kind; held: number }[];
-  rebalances: {
-    id: number;
-    slot: number;
-    quantity_sol: number;
-    price_usd: number;
-  }[];
-  target_sol: number;
-  filled_sol: number;
-  residual_sol: number;
-}
-const sol = (quantity: number) =>
-  Number(quantity).toLocaleString('en-US', { maximumFractionDigits: 9 });
 const message = (e: unknown) =>
   e instanceof Error ? e.message : 'Request failed. Please retry.';
 
-type Screen = 'ticket' | 'protect' | 'portfolio' | 'risk' | 'analysis';
+type Screen = 'ticket' | 'portfolio' | 'analysis';
 
 const titles = {
   ticket: 'SOL paper trading',
-  protect: 'Protect my SOL',
   portfolio: 'Paper portfolio',
-  risk: 'Operator risk',
   analysis: 'SOL strategy analysis',
 };
 
@@ -105,7 +83,6 @@ function Desk({
   owner: string;
   getToken: () => Promise<string | null>;
 }) {
-  const protect = screen === 'protect';
   const base = pilot ? '/app/pilot' : '/app/paper';
   const token = useRef(getToken);
   token.current = getToken;
@@ -137,7 +114,6 @@ function Desk({
     }
   });
   const [account, setAccount] = useState<Portfolio | null>(null);
-  const [risk, setRisk] = useState<Risk | null>(null);
   const [accountError, setAccountError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -151,28 +127,23 @@ function Desk({
   );
   const [revision, refresh] = useState(0);
   const lot = account?.positions.find((p) => p.id === lotId && p.held > 0);
-  const otherOrder =
-    protect && ticket && (ticket.action !== 'buy' || ticket.kind !== 'put');
   const max = Math.min(100, lot?.held ?? 100);
 
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
-      const [portfolio, marked] = await Promise.allSettled([
-        request<Portfolio>(
+      try {
+        const portfolio = await request<Portfolio>(
           screen === 'portfolio' ? 'portfolio?marked=true' : 'portfolio',
-        ),
-        screen === 'risk' && !pilot ? request<Risk>('risk') : null,
-      ]);
-      if (!active) return;
-      setRisk(marked.status === 'fulfilled' ? marked.value : null);
-      if (portfolio.status === 'fulfilled') {
-        setAccount(portfolio.value);
+        );
+        if (!active) return;
+        setAccount(portfolio);
         setAccountError('');
-      } else {
+      } catch (error) {
+        if (!active) return;
         setAccount(null);
-        setAccountError(message(portfolio.reason));
+        setAccountError(message(error));
       }
       timer = setTimeout(load, 10000);
     }
@@ -272,14 +243,8 @@ function Desk({
       <nav>
         <a href="/">Aevra</a>
         {screen !== 'ticket' && <a href={base}>Order ticket</a>}
-        {screen !== 'risk' && <a href={base + '/risk'}>Operator risk</a>}
         {screen !== 'analysis' && (
           <a href={base + '/analysis'}>Strategy analysis</a>
-        )}
-        {!protect && (
-          <a href={pilot ? base + '/protect' : '/app/protect'}>
-            Protect my SOL
-          </a>
         )}
         {screen !== 'portfolio' && <a href={base + '/portfolio'}>Portfolio</a>}
       </nav>
@@ -307,128 +272,6 @@ function Desk({
       <main className="paper-desk">
         {header}
         <PaperAnalysis readChain={readChain} />
-      </main>
-    );
-  if (pilot && screen === 'risk')
-    return (
-      <main className="paper-desk">
-        {header}
-        <PilotRisk request={request} />
-      </main>
-    );
-  if (screen === 'risk')
-    return (
-      <main className="paper-desk">
-        {header}
-        <section>
-          <h2>Operator hedge risk</h2>
-          {risk ? (
-            <p>
-              Target {sol(risk.target_sol)} SOL · Filled {sol(risk.filled_sol)}{' '}
-              SOL · Residual {sol(risk.residual_sol)} SOL
-            </p>
-          ) : (
-            <p>Current market risk unavailable.</p>
-          )}
-          {risk && (
-            <>
-              <p>
-                Paper operator cash {cash(risk.operator_cash_micro)} USDC.
-                Funding shortfalls covered to date{' '}
-                {cash(risk.operator_absorbed_micro)} USDC. Simulated perp
-                inventory is measured in SOL. Wallet balances and on-chain
-                margin are outside this simulation.
-              </p>
-              <p>
-                Oracle ${sol(risk.oracle_price_usd)} per SOL ·{' '}
-                {new Date(risk.timestamp_ms).toLocaleString()}
-              </p>
-              <h2>Open short option inventory</h2>
-              {risk.contracts.length ? (
-                <ul>
-                  {risk.contracts.map((c) => (
-                    <li key={c.strike + c.kind}>
-                      {c.held} × SOL {c.strike} {c.kind}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>No open contracts.</p>
-              )}
-              {risk.rebalances.length > 0 && (
-                <table>
-                  <caption>Recent delta rebalancing fills</caption>
-                  <thead>
-                    <tr>
-                      <th>Book slot</th>
-                      <th>Signed SOL</th>
-                      <th>Price USD</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {risk.rebalances.map((f) => (
-                      <tr key={f.id}>
-                        <td>{f.slot}</td>
-                        <td>{sol(f.quantity_sol)}</td>
-                        <td>{sol(f.price_usd)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </>
-          )}
-          {Boolean(account?.trades.length) && (
-            <table>
-              <caption>Your paper hedge intents</caption>
-              <thead>
-                <tr>
-                  <th>Trade</th>
-                  <th>Target SOL</th>
-                  <th>Filled SOL</th>
-                  <th>Residual SOL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {account!.trades.map((t) => (
-                  <tr key={t.id}>
-                    <td>
-                      {t.action} · {t.id.slice(0, 8)}
-                    </td>
-                    <td>{sol(t.hedge_target)}</td>
-                    <td>{sol(t.hedge_filled)}</td>
-                    <td>{sol(t.residual_sol)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {Boolean(account?.hedge_fills.length) && (
-            <table>
-              <caption>Simulated fills</caption>
-              <thead>
-                <tr>
-                  <th>Trade</th>
-                  <th>Book slot</th>
-                  <th>Signed SOL</th>
-                  <th>Price USD</th>
-                  <th>Slippage USD</th>
-                </tr>
-              </thead>
-              <tbody>
-                {account!.hedge_fills.map((f, i) => (
-                  <tr key={i}>
-                    <td>{f.trade_id.slice(0, 8)}</td>
-                    <td>{f.slot}</td>
-                    <td>{sol(f.quantity_sol)}</td>
-                    <td>{f.price_usd}</td>
-                    <td>{Number(f.slippage_usd).toFixed(6)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
       </main>
     );
   if (screen === 'portfolio') {
@@ -474,11 +317,7 @@ function Desk({
             ? pilot
               ? 'Review devnet quote'
               : 'Review paper quote'
-            : protect
-              ? pilot
-                ? 'Choose protection'
-                : 'Choose paper protection'
-              : 'Order ticket'}
+            : 'Order ticket'}
         </h2>
         {ticket ? (
           <>
@@ -520,12 +359,6 @@ function Desk({
                 <a href={base}>Review the pending quote</a> or dismiss it to
                 request a quote for the selected lot.
               </p>
-            ) : otherOrder ? (
-              <p>
-                This pending order came from the trading desk.{' '}
-                <a href={base}>Review it on the order ticket</a> or dismiss it
-                to choose a protective put.
-              </p>
             ) : (
               <button disabled={busy} onClick={execute}>
                 {pilot ? 'Confirm devnet trade' : 'Confirm / retry paper trade'}
@@ -541,15 +374,6 @@ function Desk({
               Dismiss quote
             </button>
           </>
-        ) : protect ? (
-          <ProtectSol
-            pilot={pilot}
-            readChain={readChain}
-            disabled={!account || busy}
-            onQuote={(strike, quantity) =>
-              void quote({ action: 'buy', kind: 'put', strike, quantity })
-            }
-          />
         ) : (
           <form
             onSubmit={(e) => {
@@ -688,11 +512,6 @@ function Desk({
           </>
         )}
       </section>
-      <p>
-        <a href={base + '/risk'}>
-          {pilot ? 'View Phoenix hedge orders' : 'View simulated hedge fills'}
-        </a>
-      </p>
     </main>
   );
 }

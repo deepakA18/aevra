@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
     },
     optimizeDeps: {
       include: [
+        'klinecharts',
         '@privy-io/react-auth',
         '@privy-io/react-auth/solana',
         '@solana-program/system',

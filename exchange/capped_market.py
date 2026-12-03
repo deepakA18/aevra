@@ -70,7 +70,10 @@ class Market:
         self.config = config
 
     def snapshot(self):
-        accounts = self.rpc.get_multiple_accounts([self.client.vault, CLOCK, *self.addresses]).value
+        keys = [self.client.vault, CLOCK, *self.addresses]
+        accounts = []
+        for offset in range(0, len(keys), 100):
+            accounts.extend(self.rpc.get_multiple_accounts(keys[offset : offset + 100]).value)
         vault = owned(accounts[0])
         if (
             len(vault) != 120

@@ -1,8 +1,11 @@
 """Public devnet state and unsigned buyer transactions. All custody stays in the wallet/program."""
 
 import base64
+import math
+import time
 from functools import lru_cache
 
+import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from solders.keypair import Keypair
@@ -12,10 +15,19 @@ from solders.transaction import Transaction
 from spl.token.instructions import create_idempotent_associated_token_account as ensure_ata
 from spl.token.instructions import get_associated_token_address as ata
 
-from engine.capped_maker import allocate
-from engine.capped_pricing import Position
+from engine.capped_maker import allocate, hourly_candles
+from engine.capped_pricing import (
+    HOUR_MS,
+    Position,
+    bounded_greeks,
+    bounded_mark,
+    candle_window,
+    model_volatility,
+    realized_volatility,
+    strike_ladder,
+)
 from exchange.capped_market import PROGRAM, Market, owned
-from exchange.capped_options import POSITION_SPACE
+from exchange.capped_options import ASSETS, POSITION_SPACE
 
 router = APIRouter(prefix="/devnet")
 MAX_SAFE = (1 << 53) - 1
@@ -43,7 +55,9 @@ def markets():
     m = market()
     now, free, locked, rows = view_rows(m)
     result = []
+    anchors = {}
     for s in rows:
+        anchors.setdefault(s.symbol, s.strike)
         result.append(
             {
                 "address": s.address,
@@ -53,6 +67,7 @@ def markets():
                 "spot": s.spot,
                 "mark": s.mark,
                 "ask": s.ask,
+                "gross_close_price": s.gross_close_price,
                 "revision": s.revision,
                 "observed": s.observed,
                 "expiry": s.expiry,
@@ -69,7 +84,73 @@ def markets():
         "free": free,
         "locked": locked,
         "series": result,
+        "strike_ladders": {symbol: strike_ladder(k) for symbol, k in anchors.items()},
     }
+
+
+@lru_cache(maxsize=32)
+def chart_inputs(symbol, epoch):
+    start, end = candle_window(epoch)
+    candles = hourly_candles(symbol, epoch)
+    closes = {}
+    for row in candles:
+        t, mark = row["time"], row.get("markClose")
+        if start <= t < end and mark is not None and math.isfinite(float(mark)) and float(mark) > 0:
+            closes[(t + HOUR_MS) // 1000] = float(mark)
+    try:
+        sigma = model_volatility(symbol, realized_volatility(candles, epoch))
+    except ValueError:
+        sigma = None
+    return [dict(time=t, price=p) for t, p in sorted(closes.items())], sigma
+
+
+@router.get("/analytics/{symbol}")
+def analytics(symbol: str):
+    if symbol not in ASSETS:
+        raise HTTPException(404, "Unknown underlying")
+    epoch = int(time.time()) // 900 * 900
+    try:
+        candles, sigma = chart_inputs(symbol, epoch)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(503, "Phoenix candle history unavailable") from exc
+    rows = market().snapshot()[3]
+    greeks = {}
+    indicative_greeks = {}
+    fixing = round(candles[-1]["price"] * 1_000_000) if candles else None
+    for s in rows:
+        if s.symbol != symbol:
+            continue
+        if s.touched:
+            # Redemption is fixed even if the reference subsequently reverses.
+            greeks[s.address] = dict(
+                delta=0.0, gamma=0.0, vega=0.0, volga=0.0, vanna=0.0, theta=0.0, observed=s.observed
+            )
+        elif sigma is None:
+            continue
+        elif s.spot > 0 and s.observed // 900 * 900 == epoch:
+            greeks[s.address] = dict(
+                **bounded_greeks(s.spot, s.strike, s.cap, sigma), observed=s.observed
+            )
+        elif fixing is not None and fixing > 0:
+            indicative_greeks[s.address] = bounded_greeks(fixing, s.strike, s.cap, sigma)
+    anchor = next((s.strike for s in rows if s.symbol == symbol), None)
+    models = {}
+    if anchor and fixing is not None and sigma is not None:
+        for strike in strike_ladder(anchor):
+            models[strike] = {}
+            for side, cap in (("call", 2 * strike), ("put", 0)):
+                mark, delta = bounded_mark(fixing, strike, cap, sigma)
+                models[strike][side] = {"mark": mark, "delta": delta}
+    return dict(
+        symbol=symbol,
+        candles=candles,
+        model_vol=sigma,
+        as_of=epoch,
+        greeks=greeks,
+        indicative_greeks=indicative_greeks,
+        ladder_models=models,
+        model_time=candles[-1]["time"] if candles else None,
+    )
 
 
 @router.get("/portfolio/{wallet}")
@@ -169,9 +250,8 @@ async def history(wallet: str):
 
 @router.get("/risk")
 async def risk():
-    import time
 
-    from sqlalchemy import select
+    from sqlalchemy import select, text
 
     from db.capped_risk import binding, targets
     from db.pilot_book import venue_state
@@ -185,7 +265,9 @@ async def risk():
                 await db.execute(
                     select(
                         binding.c.symbol,
+                        binding.c.scope,
                         venue_state.c.healthy,
+                        venue_state.c.collateral_micro,
                         venue_state.c.observed_ms,
                         venue_state.c.position_nanos,
                     )
@@ -198,6 +280,19 @@ async def risk():
             .mappings()
             .all()
         )
+        recent = {}
+        for venue in venues:
+            orders = await db.execute(
+                text("""
+                SELECT side, quantity, state, signed->>'signature' AS signature,
+                       execution->>'slot' AS slot
+                FROM public.phoenix_pilot_order WHERE scope=:scope
+                ORDER BY (state IN ('queued','signed','unknown')) DESC,
+                         (execution->>'slot')::bigint DESC NULLS LAST, id DESC LIMIT 10
+            """),
+                {"scope": venue["scope"]},
+            )
+            recent[venue["symbol"]] = [dict(order) for order in orders.mappings()]
     now = time.time() * 1000
     result = []
     by_symbol = {v["symbol"]: v for v in venues}
@@ -208,11 +303,11 @@ async def risk():
             if r["target"] is not None and 0 <= now - r["source_ms"] <= 60000
             else None
         )
-        filled = (
-            venue["position_nanos"] / 1e9
-            if venue and venue["healthy"] and 0 <= now - venue["observed_ms"] <= 60000
-            else None
+        venue_fresh = bool(
+            venue and venue["observed_ms"] and 0 <= now - venue["observed_ms"] <= 60000
         )
+        confirmed_delta = venue["position_nanos"] / 1e9 if venue_fresh else None
+        filled = confirmed_delta if venue_fresh and venue["healthy"] else None
         result.append(
             dict(
                 symbol=r["symbol"],
@@ -221,8 +316,14 @@ async def risk():
                 external_hedge_configured=venue is not None,
                 target=target,
                 filled=filled,
+                confirmed_delta=confirmed_delta,
                 residual=target - filled if target is not None and filled is not None else None,
                 slot=r["slot"],
+                source_ms=r["source_ms"],
+                venue_observed_ms=venue["observed_ms"] if venue else None,
+                margin_healthy=venue["healthy"] if venue_fresh else None,
+                collateral_micro=venue["collateral_micro"] if venue else None,
+                orders=recent.get(r["symbol"], []),
             )
         )
     return result

@@ -1,8 +1,27 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap');
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(".");
+@config "../tailwind.config.js";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline {
+  --color-background: var(--desk-paper, var(--bg-primary));
+  --color-foreground: var(--desk-ink, var(--text-primary));
+  --color-primary: var(--desk-accent, var(--text-primary));
+  --color-primary-foreground: var(--desk-paper, var(--bg-primary));
+  --color-secondary: var(--desk-inset, var(--bg-elevated));
+  --color-secondary-foreground: var(--desk-ink, var(--text-primary));
+  --color-muted: var(--desk-inset, var(--bg-input));
+  --color-muted-foreground: var(--desk-muted, var(--text-muted));
+  --color-accent: var(--desk-wash, var(--bg-elevated));
+  --color-accent-foreground: var(--desk-ink, var(--text-primary));
+  --color-popover: var(--desk-panel, var(--bg-secondary));
+  --color-popover-foreground: var(--desk-ink, var(--text-primary));
+  --color-input: var(--desk-line, var(--border));
+  --color-border: var(--desk-line, var(--border));
+  --color-ring: var(--desk-muted, var(--text-secondary));
+  --color-destructive: var(--desk-loss, var(--loss));
+}
 
 :root {
   --bg-primary: #0a0c10;
@@ -209,3 +228,10 @@ input[type="text"]:focus {
 @media (max-width: 1023px) {
   button, select, input { min-height: 36px; }
 }
+
+body:has(.aevra-terminal) { margin: 0; background: #0b0b0c; }
+.aevra-terminal { color-scheme: dark; min-height: 100vh; background: var(--desk-paper); color: var(--desk-ink); font-family: 'Outfit', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.aevra-terminal :focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 3px; }
+.aevra-terminal ::selection { background: #326445; color: #fff; }
+
+.desk-loading {min-height:100vh;background:#0b0b0c;color:#f3f6f1;padding:2rem;font-family:system-ui,sans-serif}
