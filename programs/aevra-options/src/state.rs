@@ -83,18 +83,28 @@ impl State for Series {
     const TAG: u64 = 2;
 }
 
+// Legacy asset ids are 0..10. Only a covered SOL pool may create this series type.
+pub const INVERSE_SOL: u64 = 10;
+pub const SOL_UNIT: u64 = 1_000_000_000;
 pub const FRESH_SECONDS: u64 = 60;
 const DAY: u128 = 86400;
 impl Series {
     pub fn maximum(&self) -> u64 {
-        if self.cap == 0 {
+        if self.asset == INVERSE_SOL {
+            SOL_UNIT
+        } else if self.cap == 0 {
             self.strike
         } else {
             self.cap - self.strike
         }
     }
     pub fn intrinsic(&self, spot: u64) -> u64 {
-        if self.cap == 0 {
+        if self.asset == INVERSE_SOL {
+            if spot <= self.strike {
+                return 0;
+            }
+            (u128::from(spot - self.strike) * u128::from(SOL_UNIT) / u128::from(spot)) as u64
+        } else if self.cap == 0 {
             self.strike.saturating_sub(spot)
         } else {
             spot.saturating_sub(self.strike).min(self.maximum())

@@ -1,4 +1,5 @@
-//! Fully funded, one-underlying-unit option contracts. All amounts use six decimals.
+//! Fully funded options. Settlement uses the collateral mint’s native units.
+mod pool;
 mod state;
 
 use bytemuck::Zeroable;
@@ -112,8 +113,15 @@ impl<'a> Custody<'a> {
         ]
     }
     fn pay(&self, mint: &A, to: &A, amount: u64) -> ProgramResult {
-        TransferChecked::new(self.token, mint, to, self.authority, amount, 6)
-            .invoke_signed(&[Signer::from(&self.seeds())])
+        TransferChecked::new(
+            self.token,
+            mint,
+            to,
+            self.authority,
+            amount,
+            Mint::from_account_view(mint)?.decimals(),
+        )
+        .invoke_signed(&[Signer::from(&self.seeds())])
     }
     fn close(&self, recipient: &A) -> ProgramResult {
         CloseAccount::new(self.token, recipient, self.authority)
@@ -176,12 +184,23 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
                 return Err(Error::NotEnoughAccountKeys);
             };
             let [asset, strike, cap] = words(args)?;
-            let v = Vault::read(vault, program)?;
+            let v = pool::capital(vault, program)?;
             signer(maker)?;
             key(maker, &v.maker)?;
             Series::fresh(series, program)?;
             require(
-                asset < 10 && strike > 0 && (cap == 0 || cap > strike),
+                strike > 0
+                    && if pool::is_pool(vault)? {
+                        cap == 0
+                            && asset
+                                == if pool::inverse(&v) {
+                                    state::INVERSE_SOL
+                                } else {
+                                    2
+                                }
+                    } else {
+                        asset < 10 && (cap == 0 || cap > strike)
+                    },
                 Error::InvalidArgument,
             )?;
             Series {
@@ -199,7 +218,7 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
                 return Err(Error::NotEnoughAccountKeys);
             };
             let [spot, mark, observed] = words(args)?;
-            let v = Vault::read(vault, program)?;
+            let v = pool::capital(vault, program)?;
             let mut s = Series::read(series, program)?;
             signer(publisher)?;
             key(vault, &s.vault)?;
@@ -210,7 +229,10 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
                 STALE_OBSERVATION,
             )?;
             require(
-                s.touched == 0 && observed > s.observed && mark <= s.maximum(),
+                s.touched == 0
+                    && observed > s.observed
+                    && mark <= s.maximum()
+                    && (s.asset != state::INVERSE_SOL || spot > 0),
                 Error::InvalidArgument,
             )?;
             // Bound legacy standing quotes before replacing their original source timestamp.
@@ -232,7 +254,7 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             };
             let [ask, remaining, expiry] = words(args)?;
             let mut s = Series::read(series, program)?;
-            let v = Vault::read(vault, program)?;
+            let v = pool::capital(vault, program)?;
             key(vault, &s.vault)?;
             signer(maker)?;
             key(maker, &v.maker)?;
@@ -254,6 +276,7 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
         6 => open(program, accounts, args),
         7 => settle(program, accounts, args),
         8 => claim_usda(program, accounts, args),
+        9..=13 => pool::process(op, program, accounts, args),
         _ => Err(Error::InvalidInstructionData),
     }
 }
@@ -302,7 +325,7 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
         return Err(Error::NotEnoughAccountKeys);
     };
     let [revision, quantity] = words(args)?;
-    let mut v = Vault::read(vault, program)?;
+    let mut v = pool::capital(vault, program)?;
     let mut s = Series::read(series, program)?;
     key(vault, &s.vault)?;
     key(mint, &v.mint)?;
@@ -337,7 +360,15 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
     let money = Custody::load(program, vault.address(), va, treasury, mint)?;
     Custody::load(program, position.address(), pa, escrow, mint)?;
     money.pay(mint, escrow, contribution)?;
-    TransferChecked::new(wallet, mint, escrow, buyer, premium, 6).invoke()?;
+    TransferChecked::new(
+        wallet,
+        mint,
+        escrow,
+        buyer,
+        premium,
+        Mint::from_account_view(mint)?.decimals(),
+    )
+    .invoke()?;
     let p = Position {
         tag: Position::TAG,
         series: series.address().to_bytes(),
@@ -348,7 +379,7 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
     };
     s.remaining -= quantity;
     s.write(series)?;
-    v.write(vault)?;
+    pool::record_trade(program, vault, &v, true)?;
     p.write(position)
 }
 
@@ -359,7 +390,7 @@ fn settle(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
         return Err(Error::NotEnoughAccountKeys);
     };
     let [minimum_net] = words(args)?;
-    let mut v = Vault::read(vault, program)?;
+    let mut v = pool::capital(vault, program)?;
     let s = Series::read(series, program)?;
     let p = Position::read(position, program)?;
     key(vault, &s.vault)?;
@@ -390,7 +421,7 @@ fn settle(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
         .locked_usdc
         .checked_sub(p.maker_lock)
         .ok_or(Error::InvalidAccountData)?;
-    v.write(vault)?;
+    pool::record_trade(program, vault, &v, false)?;
     buyer.set_lamports(add(buyer.lamports(), position.lamports())?);
     position.close()
 }

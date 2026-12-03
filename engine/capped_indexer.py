@@ -23,6 +23,7 @@ from db.capped_index import cursor, fills
 from db.session import close_engine, get_session_factory, init_engine
 from engine.capped_risk import update_targets
 from exchange.capped_market import PROGRAM, Market
+from exchange.covered_market import listings, pool_client
 
 
 def decode_fills(record, c, allowed, signature, slot):
@@ -77,9 +78,10 @@ def decode_fills(record, c, allowed, signature, slot):
     return trades
 
 
-async def sync(m):
-    vault = str(m.client.vault)
-    treasury = m.client.custody(m.client.vault)[1]
+async def sync(m, client=None, series=None):
+    client = client or m.client
+    vault = str(client.vault)
+    treasury = client.custody(client.vault)[1]
     async with get_session_factory()() as db, db.begin():
         if not (
             await db.execute(
@@ -109,7 +111,7 @@ async def sync(m):
             page_start = batch[-1].signature
         if not entries:
             return
-        allowed = set(map(str, m.addresses))
+        allowed = set(map(str, m.addresses if series is None else series))
         counts = Counter(item.slot for item in entries)
         block_orders = {}
         for item in reversed(entries):
@@ -128,7 +130,7 @@ async def sync(m):
                 raise RuntimeError(f"Missing finalized receipt {item.signature}")
             trades = decode_fills(
                 json.loads(result.transaction.to_json()),
-                m.client,
+                client,
                 allowed,
                 str(item.signature),
                 result.slot,
@@ -169,6 +171,8 @@ async def main(once):
         while True:
             try:
                 await sync(m)
+                for side, spec in listings(m).items():
+                    await sync(m, pool_client(m, side), spec["series"])
                 await update_targets(m, cache)
             except Exception:
                 if once:

@@ -2,7 +2,11 @@
 
 Program ID `G4H1ekzParx1SZHQdrnb6CangJzpeLQ2BoZvYJjgrTfx`. The configured CLI wallet `39P9EFhgC1dFyovm6LcErh1g2hcWrse55PEjGHmUUWtu` paid for deployment and holds upgrade authority. [Devnet program](https://explorer.solana.com/address/G4H1ekzParx1SZHQdrnb6CangJzpeLQ2BoZvYJjgrTfx?cluster=devnet)
 
-## Contract terms
+## SOL LP pools
+
+New SOL calls reserve one wrapped SOL and settle premiums, funding and payouts in lamports. New SOL puts reserve the strike in micro-USDA. LPs own shares of their respective pool. The pool type uses tag 4 (152 bytes) and wallet share balances use tag 5 (96 bytes). Series use asset id 10 for inverse SOL calls and asset id 2 for SOL puts. [Contract terms, deployment and operators](DEVNET.md#sol-covered-call-and-cash-secured-put-pilot)
+
+## Legacy contract terms
 
 Each whole contract covers one unit of its underlying. All prices and cash amounts are integer micro-USDC. A series fixes its vault, asset, strike and optional upper strike at creation. A vault fixes its maker, publisher and six-decimal classic SPL test mint. Clients should pin the vault, mint and series they intend to trade. Anyone can create a distinct vault with their own mint and publisher.
 
@@ -35,6 +39,11 @@ Instruction data begins with a one-byte opcode, followed by little-endian u64 fi
 | 6 | Open position | expected quote revision, quantity |
 | 7 | Close position | minimum net proceeds |
 | 8 | Claim 1,000 mock USDA for the signing wallet | none |
+| 9 | Initialize a SOL covered-call or USDA put pool | none |
+| 10 | Initialize a wallet share balance | none |
+| 11 | Deposit collateral | amount, minimum shares |
+| 12 | Queue a share withdrawal, or cancel at the head | shares (zero to cancel) |
+| 13 | Redeem the head request to its owner | none |
 
 ## Runtime verification
 

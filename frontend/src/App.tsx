@@ -9,7 +9,7 @@ import {
 import { Moon, Sun } from "lucide-react";
 import { useThemeStore } from "./ThemeContext";
 
-export const screens = ["Trade", "Portfolio", "Faucet"] as const;
+export const screens = ["Trade", "Portfolio", "Vaults", "Faucet"] as const;
 export type Screen = (typeof screens)[number];
 const href = (s: Screen) =>
   "/app/devnet" + (s === "Trade" ? "" : "/" + s.toLowerCase());

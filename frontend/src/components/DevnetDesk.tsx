@@ -20,6 +20,8 @@ import {
   Copy,
 } from "lucide-react";
 import {
+  isCall,
+  tradableSeries,
   type Pos,
   type Account,
   type Fill,
@@ -40,6 +42,7 @@ import { PriceChart } from "./terminal/Charts";
 import { Portfolio, History } from "./terminal/Portfolio";
 import { WalletMenu } from "./terminal/WalletMenu";
 import { WalletPicker } from "./terminal/WalletPicker";
+import { LiquidityVaults, type LiquidityOrder } from "./terminal/LiquidityVaults";
 import { Faucet } from "./terminal/Faucet";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
@@ -238,10 +241,14 @@ function Desk({
   }, [refresh, history]);
   const { screen, navigate } = useDeskNavigation(!!owner, walletReady);
   const [activeSymbol, setSymbol] = useState("SOL");
-  const rows = chain?.series.filter((s) => s.symbol === activeSymbol) ?? [];
+  const rows = tradableSeries(chain, activeSymbol);
+  const coveredCalls = rows.filter(s => s.inverse);
+  const initialCall = coveredCalls.length && coveredCalls[0].spot > 0
+    ? coveredCalls.reduce((near, s) => Math.abs(s.strike - s.spot) < Math.abs(near.strike - near.spot) ? s : near)
+    : coveredCalls[Math.floor(coveredCalls.length / 2)];
   const row =
     rows.find((s) => s.address === selection.address) ??
-    rows.find((s) => !!s.cap) ??
+    initialCall ?? rows.find(isCall) ??
     rows[0];
   const [modal, setModal] = useState<"wallet" | "deposit" | "sheet" | null>(
     null,
@@ -360,7 +367,7 @@ function Desk({
     await refresh();
     await history();
   }
-  async function transact(action: "buy" | "close" | "claim" | "resume", position?: Pos) {
+  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity", position?: Pos, liquidity?: LiquidityOrder) {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -386,9 +393,9 @@ function Desk({
           const t = await fetchJSON<{
             transaction: string;
             last_valid_height: number;
-          }>(action === "claim" ? api + "/faucet/" + signer.address : api + "/prepare", {
+          }>(action === "claim" ? api + "/faucet/" + signer.address : action === "liquidity" ? api + "/vaults/prepare" : api + "/prepare", {
             method: "POST",
-            body: action === "claim" ? undefined : JSON.stringify({
+            body: action === "claim" ? undefined : action === "liquidity" ? JSON.stringify({wallet: signer.address, ...liquidity}) : JSON.stringify({
               wallet: signer.address,
               series: position?.series ?? row!.address,
               revision: position ? 0 : row!.revision,
@@ -554,6 +561,8 @@ function Desk({
           </Button>
         </>
       )}
+      {screen === "Vaults" && <LiquidityVaults key={owner ?? "guest"} owner={owner} busy={busy || pending}
+        connect={showWallet} submit={order => void transact("liquidity", undefined, order)} />}
       {screen === "Faucet" && (
         <Faucet key={owner ?? "guest"} owner={owner} busy={busy} pending={pending}
           connect={showWallet} claim={() => void transact("claim")} />

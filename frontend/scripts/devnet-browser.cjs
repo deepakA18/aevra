@@ -31,7 +31,15 @@ const keyPath = path.resolve(
       assert.equal(accounts[0], key.address);
       const ix = message.instructions.at(-1);
       assert.equal(accounts[ix.programAddressIndex], manifest.program);
-      assert.equal(accounts[ix.accountIndices[0]], manifest.vault);
+      const vault = accounts[ix.accountIndices[0]];
+      const series = accounts[ix.accountIndices[1]];
+      const coveredPut = manifest.covered?.put;
+      if (vault === manifest.vault) assert(manifest.series.includes(series));
+      else {
+        assert.equal(vault, coveredPut?.vault);
+        assert(coveredPut.series.includes(series));
+      }
+      assert.equal(accounts[ix.accountIndices[5]], manifest.mint);
       assert.equal(accounts[ix.accountIndices[3]], key.address);
       assert([6, 7].includes(ix.data[0]));
       return getBase64EncodedWireTransaction(await signTransaction([key.keyPair], tx));
@@ -168,7 +176,7 @@ const keyPath = path.resolve(
     }
     await page.reload();
     await connect();
-    await page.waitForFunction(
+    if (!manifest.covered) await page.waitForFunction(
       async () => {
         const response = await fetch("/api/devnet/risk");
         if (!response.ok) return false;

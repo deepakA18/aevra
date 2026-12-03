@@ -6,7 +6,7 @@ import {
   type PointerEvent,
 } from "react";
 import { Crosshair } from "lucide-react";
-import { fmt, grossClosePrice, valid, type Row, type Analytics } from "./model";
+import { fmt, isCall, grossClosePrice, valid, type Row, type Analytics } from "./model";
 
 const book = ["Bid / close", "Mark", "Ask"] as const;
 const details = [
@@ -70,7 +70,7 @@ function QuoteCell({
       data-available={value != null}
       aria-pressed={selected}
       aria-label={label}
-      title={value == null ? label : label + " · Ask " + text + " USDA"}
+      title={value == null ? label : label + " · Ask " + text + " USD"}
       onClick={onSelect}
     >
       {content}
@@ -79,7 +79,7 @@ function QuoteCell({
     <span
       className={"book-quote quote-" + side}
       data-available={value != null}
-      title={value == null ? label : label + " " + text + " USDA."}
+      title={value == null ? label : label + " " + text + " USD."}
     >
       {content}
     </span>
@@ -133,9 +133,9 @@ export function OptionChainPanel({
   const centerKey = row.symbol + "/" + count;
   const levels = strikes.flatMap((strike) => {
     const calls = rows
-      .filter((r) => r.strike === strike && r.cap)
+      .filter((r) => r.strike === strike && isCall(r))
       .sort((a, b) => a.cap - b.cap);
-    const puts = rows.filter((r) => r.strike === strike && !r.cap);
+    const puts = rows.filter((r) => r.strike === strike && !isCall(r));
     return Array.from(
       { length: Math.max(1, calls.length, puts.length) },
       (_, i) => ({
@@ -243,18 +243,19 @@ export function OptionChainPanel({
             value={live && contract.capacity > 0 ? contract.ask : undefined}
             selected={contract.address === row.address}
             onSelect={() => select(contract.address)}
-            label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
+            label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.inverse ? "SOL-settled call" : contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
           />
         );
       case "Mark":
         return contract.observed
           ? fmt(contract.mark, 2)
-          : plannedCell(contract.strike, contract.cap ? "call" : "put", metric);
+          : plannedCell(contract.strike, isCall(contract) ? "call" : "put", metric);
       case "Size":
         return live ? contract.capacity : 0;
       case "Funding / h":
         return live ? fmt(contract.daily_funding / 24) : "—";
       case "Max payout":
+        if (contract.inverse) return "1 SOL";
         return fmt(
           contract.cap ? contract.cap - contract.strike : contract.strike,
         );

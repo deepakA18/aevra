@@ -1,4 +1,4 @@
-import { fmt, valid, type Row } from "./model";
+import { settlement, valid, type Row } from "./model";
 
 export function FundingPanel({
   row,
@@ -9,17 +9,17 @@ export function FundingPanel({
 }) {
   const fresh = valid(row);
   const premium = row.revision
-    ? fmt(row.ask * quantity, 2) + " USDA"
+    ? settlement((row.native_ask ?? row.ask) * quantity, row.inverse)
     : "Awaiting quote";
   return (
     <dl className="ledger">
       <div>
         <dt>{fresh ? "Ask per contract" : "Last ask per contract"}</dt>
-        <dd>{row.revision ? fmt(row.ask, 2) + " USDA" : "—"}</dd>
+        <dd>{row.revision ? settlement(row.native_ask ?? row.ask, row.inverse) : "—"}</dd>
       </div>
       <div>
         <dt>Trading fee</dt>
-        <dd>0 USDA</dd>
+        <dd>{settlement(0, row.inverse)}</dd>
       </div>
       <div>
         <dt>Est. funding / hour</dt>
@@ -28,7 +28,7 @@ export function FundingPanel({
             ? "Ended"
             : !fresh
               ? "Paused"
-              : fmt((row.daily_funding * quantity) / 24, 2) + " USDA"}
+              : settlement(((row.native_funding ?? row.daily_funding) * quantity) / 24, row.inverse)}
         </dd>
       </div>
       <div className="ledger-total">

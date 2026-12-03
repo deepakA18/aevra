@@ -17,6 +17,7 @@ from spl.token.instructions import get_associated_token_address
 from api.routes.capped import Ticket, market, prepare
 from engine.capped_maker import actor, issue_test_cash, load_key, send, tick
 from exchange.capped_options import ASSETS
+from exchange.covered_market import listings, read_pool
 
 
 def run(args):
@@ -62,6 +63,7 @@ def run(args):
             tx.partial_sign([buyer], tx.message.recent_blockhash)
             journal[name] = {
                 "signature": str(tx.signatures[0]),
+                "series": t.series,
                 "position": ticket["position"],
                 "wire": base64.b64encode(bytes(tx)).decode(),
             }
@@ -85,11 +87,23 @@ def run(args):
     cache = {}
     for symbol in ASSETS:
         for kind in ("call", "put"):
-            label = f"{symbol}-{kind}"
-            if label + "-close" not in journal:
-                tick(m, payer, maker, publisher, cache, [symbol])
-            rows = m.snapshot()[3]
-            s = next(s for s in rows if s.symbol == symbol and bool(s.cap) == (kind == "call"))
+            if symbol == "SOL" and kind in listings(m):
+                label = f"SOL-covered-{kind}"
+                pool = read_pool(m, kind)
+                entry = journal.get(label + "-open")
+                if entry:
+                    s = pool.series[entry["series"]]
+                else:
+                    candidates = [row for row in pool.series.values() if pool.capacity(row)]
+                    if not candidates:
+                        raise RuntimeError(f"No funded, fresh SOL {kind} quotes")
+                    s = min(candidates, key=lambda row: abs(row.spot - row.strike))
+            else:
+                label = f"{symbol}-{kind}"
+                if label + "-close" not in journal:
+                    tick(m, payer, maker, publisher, cache, [symbol])
+                rows = m.snapshot()[3]
+                s = next(s for s in rows if s.symbol == symbol and bool(s.cap) == (kind == "call"))
             t = Ticket(wallet=str(owner), series=s.address, quantity=1, revision=s.revision)
             p = trade(label + "-open", t)
             trade(label + "-close", t.model_copy(update={"position": p}))
@@ -101,6 +115,8 @@ def run(args):
             for s in statuses
         ):
             assert not m.positions(owner)
+            for spec in listings(m).values():
+                assert not m.positions(owner, series_keys=spec["series"])
             print("Finalized", len(statuses), flush=True)
             return
         time.sleep(2)

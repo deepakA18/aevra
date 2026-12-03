@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
 import { Modal } from "./Modal";
-import { fmt, title, valid, type Row, type Account } from "./model";
+import { fmt, title, valid, settlement, isCall, type Row, type Account } from "./model";
 
 type Props = {
   row: Row;
@@ -55,19 +55,20 @@ export function OrderPanel({
   const fresh = listed && valid(row);
   const wholeSize = Number.isSafeInteger(qty) && qty > 0;
   const sizeOK = wholeSize && qty <= row.capacity;
-  const cash = account?.cash;
+  const ask = row.native_ask ?? row.ask;
+  const cash = !account ? undefined : row.inverse ? account.lamports + (account.wrapped_sol ?? 0) : account.cash;
   const capacity = fresh ? row.capacity : 0;
   const maxSize = cash === undefined ? 0 : Math.min(capacity,
-    row.ask > 0 ? Math.floor(cash / row.ask) : capacity);
+    ask > 0 ? Math.floor(cash / ask) : capacity);
   const position = account?.positions.reduce((sum, p) =>
     sum + (p.series === row.address ? p.quantity : 0), 0);
-  const insufficient = cash !== undefined && wholeSize && qty * row.ask > cash;
+  const insufficient = cash !== undefined && wholeSize && qty * ask > cash;
   const allowed = fresh && sizeOK && qty <= maxSize && cash !== undefined && !blocked;
   const needsDeposit = fresh && sizeOK && insufficient;
   const same =
     review?.address === row.address &&
     review.revision === row.revision &&
-    review.ask === row.ask &&
+    review.ask === ask &&
     review.qty === qty &&
     review.owner === owner;
   return (
@@ -76,23 +77,23 @@ export function OrderPanel({
         <AssetIcon symbol={row.symbol} />
         <div>
           <strong>
-            {listed ? title(row) : row.symbol + (row.cap ? " Call" : " Put")}
+            {listed ? title(row) : row.symbol + (isCall(row) ? " Call" : " Put")}
           </strong>
           {listed && <small>
-            {row.cap ? "Capped at $" + fmt(row.cap) : "Standard put"}
+            {row.inverse ? "SOL settled · Uncapped" : row.cap ? "Capped at $" + fmt(row.cap) : row.covered ? "USDA cash-secured put" : "Standard put"}
           </small>}
         </div>
       </div>
       <div className="switch">
         {["call", "put"].map((kind) => {
           const matches = rows.filter(
-            (s) => Boolean(s.cap) === (kind === "call"),
+            (s) => isCall(s) === (kind === "call"),
           );
           return (
             <Button
               variant="ghost"
               key={kind}
-              aria-pressed={Boolean(row.cap) === (kind === "call")}
+              aria-pressed={isCall(row) === (kind === "call")}
               disabled={!matches.length}
               onClick={() =>
                 select(
@@ -107,7 +108,7 @@ export function OrderPanel({
         })}
       </div>
       <dl className="ticket-account">
-        <div><dt>Available to trade</dt><dd>{cash == null ? "—" : fmt(cash, 2) + " USDA"}</dd></div>
+        <div><dt>Available to trade</dt><dd>{cash == null ? "—" : settlement(cash, row.inverse)}</dd></div>
         <div>
           <dt>Position at this strike</dt>
           <dd>{!listed || position == null ? "—" : position.toLocaleString() + " " + row.symbol}
@@ -124,14 +125,14 @@ export function OrderPanel({
             onChange={e => {
               const text = e.target.value;
               const strike = strikeInMicros(text);
-              const match = rows.find(s => s.strike === strike && Boolean(s.cap) === Boolean(row.cap));
+              const match = rows.find(s => s.strike === strike && isCall(s) === isCall(row));
               select(match?.address ?? row.address, text);
             }}
             onBlur={() => { if (listed && strikeText !== undefined) select(row.address); }} />
           <span>USD</span>
         </span>
       </label>
-      {!listed && <p className="note" id={strikeHint}>Enter a listed {row.cap ? "call" : "put"} strike from Strikes.</p>}
+      {!listed && <p className="note" id={strikeHint}>Enter a listed {isCall(row) ? "call" : "put"} strike from Strikes.</p>}
       <label className="ticket-field">
         <span>Size</span>
         <span className="ticket-value">
@@ -162,29 +163,31 @@ export function OrderPanel({
       ) : !sizeOK ? (
         <p className="note">Enter 1–{capacity.toLocaleString()} whole contracts.</p>
       ) : insufficient ? (
-        <p className="note">The entry premium exceeds your available USDA.</p>
+        <p className="note">The entry premium exceeds your available balance.</p>
       ) : owner && !account ? (
         <p className="note">Waiting for your wallet balance.</p>
       ) : null}
       <Button className="primary" disabled={!!owner && (blocked || (!allowed && !needsDeposit))}
         onClick={() => {
           if (!owner) wallet();
+          else if (needsDeposit && row.inverse) window.open("https://faucet.solana.com/", "_blank", "noopener,noreferrer");
           else if (needsDeposit) deposit();
-          else if (allowed) setReview({ address: row.address, revision: row.revision, qty, ask: row.ask, owner });
+          else if (allowed) setReview({ address: row.address, revision: row.revision, qty, ask, owner });
         }}>
-        {!owner ? "Connect wallet" : needsDeposit ? "Deposit USDA" : "Review order"}
+        {!owner ? "Connect wallet" : needsDeposit ? (row.inverse ? "Get devnet SOL" : "Deposit USDA") : "Review order"}
       </Button>
       {review && (
         <Modal title="Review order" close={() => setReview(null)}>
           <p className="instrument">{title(row)}</p>
           <p>
             {review.qty} contract{review.qty === 1 ? "" : "s"} · Reviewed
-            premium {fmt(review.ask * review.qty, 2)} USDA
+            premium {settlement(review.ask * review.qty, row.inverse)}
           </p>
           <p className="note">
             Funding varies with the mark and is collected on close. Your wallet
             also supplies devnet SOL for network fees and account rent.
           </p>
+          {row.inverse && <p className="note">Your wallet wraps the SOL needed for the premium. Settlement returns wrapped SOL.</p>}
           {!same && (
             <p>
               Quote updated. Return to the ticket to review the latest terms.
@@ -198,8 +201,7 @@ export function OrderPanel({
               buy();
             }}
           >
-            Buy {row.cap ? "call" : "put"} for {fmt(review.ask * review.qty, 2)}{" "}
-            USDA
+            Buy {isCall(row) ? "call" : "put"} for {settlement(review.ask * review.qty, row.inverse)}
           </Button>
         </Modal>
       )}

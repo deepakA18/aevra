@@ -3,6 +3,8 @@ import { BriefcaseBusiness } from "lucide-react";
 import { Modal } from "./Modal";
 import {
   fmt,
+  isCall,
+  settlement,
   title,
   floorNet,
   explorer,
@@ -44,11 +46,11 @@ export function History({
               <li key={f.signature + f.position}>
                 <span>
                   {f.action === "buy" ? "Bought" : "Closed"} {f.quantity}{" "}
-                  {s?.symbol} {s?.cap ? "call" : "put"}
+                  {s ? s.symbol + (isCall(s) ? " call" : " put") : f.inverse ? "SOL call" : "option"}
                   <small>Slot {f.slot}</small>
                 </span>
                 <span>
-                  {fmt(f.cash_change)} USDA{" "}
+                  {settlement(f.cash_change, f.inverse ?? s?.inverse)}{" "}
                   <a
                     href={explorer(f.signature)}
                     target="_blank"
@@ -85,7 +87,7 @@ export function Portfolio({
   const [detail, setDetail] = useState("");
   const pos = account?.positions.find((p) => p.address === detail),
     series = chain?.series.find((r) => r.address === pos?.series);
-  const total = account?.positions.reduce(
+  const total = account?.positions.filter(p => !p.inverse).reduce(
     (acc, p) => ({ net: acc.net + p.net, fee: acc.fee + p.funding }),
     { net: 0, fee: 0 },
   );
@@ -106,6 +108,10 @@ export function Portfolio({
               </strong>
             </div>
           ))}
+          {account?.positions.some(p => p.inverse) && <div>
+            <span>SOL calls after funding</span>
+            <strong>{settlement(account.positions.reduce((n, p) => n + (p.inverse ? p.net : 0), 0), true)}</strong>
+          </div>}
         </div>
       )}
       <section className="panel">
@@ -146,13 +152,13 @@ export function Portfolio({
                         {p.quantity} {s?.symbol}
                       </td>
                       <td>
-                        {fmt(p.net)}
+                        {settlement(p.net, p.inverse)}
                         {!p.closeable && <small> · last mark</small>}
                       </td>
                       <td className={pnl > 0 ? "gain" : pnl < 0 ? "loss" : ""}>
-                        {fmt(pnl)}
+                        {settlement(pnl, p.inverse)}
                       </td>
-                      <td>{fmt(p.funding)}</td>
+                      <td>{settlement(p.funding, p.inverse)}</td>
                       {!compact && (
                         <td title="Funding is collected at close">0</td>
                       )}
@@ -185,12 +191,12 @@ export function Portfolio({
           <p className="instrument">{title(series)}</p>
           <dl className="ledger">
             {[
-              ["Entry premium", fmt(pos.premium)],
-              ["Gross value", fmt(pos.net + pos.funding)],
-              ["Accrued funding", fmt(pos.funding)],
+              ["Entry premium", settlement(pos.premium, pos.inverse)],
+              ["Gross value", settlement(pos.net + pos.funding, pos.inverse)],
+              ["Accrued funding", settlement(pos.funding, pos.inverse)],
               ["Funding paid to date", "0 · collected on close"],
-              ["Close quote", fmt(pos.net)],
-              ["Minimum proceeds (1% tolerance)", fmt(floorNet(pos))],
+              ["Close quote", settlement(pos.net, pos.inverse)],
+              ["Minimum proceeds (1% tolerance)", settlement(floorNet(pos), pos.inverse)],
             ].map(([k, v]) => (
               <div key={k}>
                 <dt>{k}</dt>
@@ -199,7 +205,7 @@ export function Portfolio({
             ))}
           </dl>
           <p className="note">
-            Values in devnet USDA.{" "}
+            Settles in {pos.inverse ? "wrapped SOL" : "USDA"}.{" "}
             {pos.closeable ? "" : "Awaiting a fresh fixing."}
           </p>
           {fills
@@ -218,7 +224,7 @@ export function Portfolio({
               close(pos);
             }}
           >
-            Close · minimum {fmt(floorNet(pos))}
+            Close · minimum {settlement(floorNet(pos), pos.inverse)}
           </button>
         </Modal>
       )}

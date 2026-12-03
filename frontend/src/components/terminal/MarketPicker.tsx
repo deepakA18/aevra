@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Check, ChevronDown, Search, Star, X } from "lucide-react";
 import { AssetIcon } from "./AssetIcon";
-import { assets, price, valid, type Chain } from "./model";
+import { assets, price, valid, tradableSeries, type Chain } from "./model";
 
 const directory: Record<string, [string, string]> = {
   SOL: ["Solana", "Crypto"],
@@ -176,7 +176,7 @@ export function MarketPicker({
             </thead>
             <tbody>
               {matches.map((s) => {
-                const rows = chain?.series.filter((r) => r.symbol === s) ?? [];
+                const rows = tradableSeries(chain, s);
                 const last = rows.reduce<(typeof rows)[number] | undefined>(
                   (a, b) => (!a || a.observed < b.observed ? b : a),
                   undefined,

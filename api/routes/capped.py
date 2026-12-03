@@ -14,9 +14,11 @@ from solders.message import Message
 from solders.pubkey import Pubkey
 from solders.sysvar import CLOCK
 from solders.transaction import Transaction
+from spl.token.constants import WRAPPED_SOL_MINT
 from spl.token.instructions import create_idempotent_associated_token_account as ensure_ata
 from spl.token.instructions import get_associated_token_address as ata
 
+from api.routes import covered
 from engine.capped_maker import allocate, hourly_candles
 from engine.capped_pricing import (
     HOUR_MS,
@@ -31,8 +33,10 @@ from engine.capped_pricing import (
 from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, owned
 from exchange.capped_options import ASSETS, POSITION_SPACE
+from exchange.covered_market import covered_side, listings, read_pool
 
 router = APIRouter(prefix="/devnet")
+router.include_router(covered.router)
 MAX_SAFE = (1 << 53) - 1
 
 
@@ -79,6 +83,9 @@ def markets():
                 "daily_funding": max(0, s.mark - s.intrinsic()) if not s.touched else 0,
             }
         )
+    for side in listings(m):
+        pool = read_pool(m, side)
+        result.extend(covered.market_row(pool, s) for s in pool.series.values())
     return {
         "mint": str(m.client.mint),
         "program": str(PROGRAM),
@@ -144,6 +151,20 @@ def analytics(symbol: str):
             for side, cap in (("call", 2 * strike), ("put", 0)):
                 mark, delta = bounded_mark(fixing, strike, cap, sigma)
                 models[strike][side] = {"mark": mark, "delta": delta}
+    if symbol == "SOL" and sigma is not None:
+        for side in listings(market()):
+            for s in read_pool(market(), side).series.values():
+                same_epoch = s.spot > 0 and s.observed // 900 * 900 == epoch
+                spot = s.spot if same_epoch else fixing
+                if not spot:
+                    continue
+                sample = bounded_greeks(spot, s.strike, 0, sigma)
+                if side == "call":
+                    sample["delta"] += 1
+                if same_epoch:
+                    greeks[s.address] = dict(**sample, observed=s.observed)
+                else:
+                    indicative_greeks[s.address] = sample
     return dict(
         symbol=symbol,
         candles=candles,
@@ -178,9 +199,18 @@ def portfolio(wallet: str):
                 "closeable": s.touched or 0 <= now - s.observed <= 60,
             }
         )
+    for side in listings(m):
+        pool = read_pool(m, side)
+        for p in m.positions(buyer, series_keys=pool.series):
+            s = pool.series[p.series]
+            net, fee = s.proceeds(p.quantity, p.entry_index, pool.now)
+            positions.append(dict(address=p.address, series=p.series, quantity=p.quantity,
+                                  premium=s.maximum*p.quantity-p.locked, net=net, funding=fee,
+                                  inverse=pool.client.inverse, closeable=0 < s.observed <= pool.now <= s.observed+60))
     return {
         "wallet": wallet,
         "lamports": b.lamports if b else 0,
+        "wrapped_sol": covered.token_balance(m, buyer, WRAPPED_SOL_MINT) if listings(m) else 0,
         "cash": int.from_bytes(t.data[64:72], "little") if t else 0,
         "positions": positions,
     }
@@ -201,11 +231,18 @@ def prepare(t: Ticket):
     buyer = public_key(t.wallet)
     if not buyer.is_on_curve():
         raise HTTPException(422, "Wallet must sign the trade")
-    now, free, _, rows = view_rows(m)
-    s = next((s for s in rows if s.address == t.series), None)
+    side = covered_side(m, t.series)
+    if side:
+        pool = read_pool(m, side)
+        now, free, s, c = pool.now, pool.state.free, pool.series[t.series], pool.client
+    else:
+        now, free, _, rows = view_rows(m)
+        s = next((s for s in rows if s.address == t.series), None)
+        c = m.client
     if not s:
         raise HTTPException(404, "Unknown series")
-    c = m.client
+    if not side and not t.position and s.symbol == "SOL" and listings(m):
+        raise HTTPException(409, "Select a series backed by the SOL pilot vaults")
     key = public_key(s.address)
     pair = None
     if t.position:
@@ -221,7 +258,7 @@ def prepare(t: Ticket):
             raise HTTPException(409, "Close price unavailable or below minimum")
         ixs = [ensure_ata(buyer, buyer, c.mint), c.close(key, pk, buyer, t.minimum_net)]
     else:
-        if t.revision != s.revision or t.quantity > s.capacity(now, free):
+        if t.revision != s.revision or t.quantity > (pool.capacity(s) if side else s.capacity(now, free)):
             raise HTTPException(409, "Quote expired or insufficient maker capacity")
         pair = Keypair()
         pk = pair.pubkey()
@@ -230,15 +267,11 @@ def prepare(t: Ticket):
             ensure_ata(buyer, c.custody(pk)[0], c.mint),
             c.open(key, pk, buyer, s.revision, t.quantity),
         ]
-    block = m.rpc.get_latest_blockhash().value
-    tx = Transaction.new_unsigned(Message.new_with_blockhash(ixs, buyer, block.blockhash))
-    if pair:
-        tx.partial_sign([pair], block.blockhash)
-    return {
-        "transaction": base64.b64encode(bytes(tx)).decode(),
-        "position": str(pk),
-        "last_valid_height": block.last_valid_block_height,
-    }
+        if side and c.inverse:
+            ixs = c.fund_wallet(
+                buyer, t.quantity * s.ask, covered.token_balance(m, buyer, c.mint)
+            ) + ixs
+    return {**covered.pack(m.rpc, buyer, ixs, pair, simulate=bool(side)), "position": str(pk)}
 
 
 def faucet_state(wallet):
@@ -291,7 +324,14 @@ async def history(wallet: str):
 
     buyer = public_key(wallet)
     async with get_session_factory()() as db:
-        return await wallet_history(db, str(market().client.vault), str(buyer))
+        m = market()
+        vaults = [str(m.client.vault), *(v["vault"] for v in listings(m).values())]
+        history = []
+        call_vault = listings(m).get("call", {}).get("vault")
+        for vault in vaults:
+            records = await wallet_history(db, vault, str(buyer))
+            history.extend(dict(record, inverse=vault == call_vault) for record in records)
+        return sorted(history, key=lambda r: (r["slot"], r["tx_order"], r["ix"]), reverse=True)
 
 
 @router.get("/risk")

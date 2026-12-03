@@ -1,4 +1,9 @@
 export type Row = {
+  covered?: boolean;
+  inverse?: boolean;
+  native_ask?: number;
+  native_close?: number;
+  native_funding?: number;
   address: string;
   symbol: string;
   strike: number;
@@ -22,6 +27,7 @@ export type Chain = {
   locked: number;
 };
 export type Pos = {
+  inverse?: boolean;
   address: string;
   series: string;
   quantity: number;
@@ -34,9 +40,11 @@ export type Account = {
   wallet: string;
   cash: number;
   lamports: number;
+  wrapped_sol?: number;
   positions: Pos[];
 };
 export type Fill = {
+  inverse?: boolean;
   signature: string;
   action: string;
   quantity: number;
@@ -82,11 +90,20 @@ export const valid = (r: Row, now = Math.floor(Date.now() / 1000)) =>
   r.observed > 0 &&
   r.observed <= now &&
   now <= Math.min(r.expiry, r.observed + 60);
+export function tradableSeries(chain: Chain | null, symbol: string) {
+  const listings = chain?.series.filter(row => row.symbol === symbol) ?? [];
+  return listings.some(row => row.covered) ? listings.filter(row => row.covered) : listings;
+}
+export const isCall = (r: Row) => Boolean(r.inverse || r.cap);
+export const settlement = (value: number, inverse?: boolean) => inverse
+  ? (value / 1e9).toLocaleString("en-US", {maximumFractionDigits: 9}) + " SOL"
+  : fmt(value, 2) + " USDA";
 export const title = (r: Row) =>
-  r.symbol + " $" + fmt(r.strike) + " " + (r.cap ? "Call" : "Put");
+  r.symbol + " $" + fmt(r.strike) + " " + (isCall(r) ? "Call" : "Put");
 // Older market snapshots carry the settlement inputs but omit the gross close price.
 export function grossClosePrice(r: Row) {
   if (r.gross_close_price != null) return r.gross_close_price;
+  if (r.inverse) return Math.max(r.mark, r.spot - r.strike, 0);
   const maximum = r.cap ? r.cap - r.strike : r.strike;
   if (r.touched) return maximum;
   const intrinsic = Math.min(
@@ -97,6 +114,8 @@ export function grossClosePrice(r: Row) {
 }
 // Spot in USD where intrinsic covers the quoted premium, before funding and fees.
 export function entryBreakeven(row: Row) {
+  // USD cost basis fixes the premium's USD equivalent at the quoted spot.
+  if (row.inverse) return row.revision && row.observed ? (row.strike + row.ask) / 1e6 : undefined;
   const maximum = row.cap ? row.cap - row.strike : row.strike;
   if (!row.observed || !row.revision || row.ask > maximum) return undefined;
   return (row.strike + (row.cap ? row.ask : -row.ask)) / 1e6;

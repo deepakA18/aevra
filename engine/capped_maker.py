@@ -445,6 +445,9 @@ def tick(m, payer, maker, publisher, cache, symbols):
                     mark = max(s.mark, s.intrinsic())
                 if not s.cap or spot < s.cap:
                     ask, size = inventory_quote(mark, s.maximum, delta, book_delta, held[s.address])
+                    if symbol == "SOL" and getattr(m, "config", {}).get("covered"):
+                        # Continue publishing for legacy holders while moving new fills to LP pools.
+                        size = 0
                     capacity = quote_capacity(s.strike, s.cap, ask, free, size)
                     if (
                         s.revision

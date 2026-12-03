@@ -39,7 +39,7 @@ export function PayoffPreview({
           : "Enter a positive whole quantity."}
       </p>
     );
-  const maxPayout = row.cap ? ceiling - strike : strike;
+  const maxPayout = row.inverse ? Infinity : row.cap ? ceiling - strike : strike;
   const breakeven = entryBreakeven(row);
   const spot = row.spot / 1e6;
   const spots = new Set([
@@ -53,7 +53,7 @@ export function PayoffPreview({
   const points = [...spots]
     .sort((a, b) => a - b)
     .map((x) => {
-      const intrinsic = row.cap
+      const intrinsic = row.inverse || row.cap
         ? Math.min(Math.max(x - strike, 0), maxPayout)
         : Math.max(strike - x, 0);
       const value = x === breakeven ? 0 : (intrinsic - premium) * size;
@@ -70,7 +70,7 @@ export function PayoffPreview({
         <div>
           <small>Max profit</small>
           <strong className={maxPayout >= premium ? "gain" : "loss"}>
-            ${price((maxPayout - premium) * size)}
+            {row.inverse ? "Uncapped" : "$" + price((maxPayout - premium) * size)}
           </strong>
         </div>
         <div>
@@ -99,7 +99,7 @@ export function PayoffPreview({
         <span>Last reference ${price(spot)}</span>
       </div>
       <p className="note">
-        At the last quoted premium for {size}{" "}
+        {row.inverse && "USD P&L values the SOL premium at the quoted spot. "}At the last quoted premium for {size}{" "}
         {size === 1 ? "contract" : "contracts"}, before funding and fees.
       </p>
     </>

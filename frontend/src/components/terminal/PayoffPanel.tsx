@@ -1,6 +1,7 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { PayoffPreview } from "./Charts";
 import {
+  settlement,
   entryBreakeven,
   fmt,
   grossClosePrice,
@@ -93,6 +94,7 @@ function ContractInfo({ row, analytics, now }: Omit<Props, "quantity">) {
     ["Strike", "$" + fmt(row.strike)],
     ...(row.cap ? [["Call ceiling", "$" + fmt(row.cap)]] : []),
     ["Expiry", "None"],
+    ...(row.inverse ? [["Settlement", "Wrapped SOL"], ["Call upside (USD)", "Uncapped"]] : []),
     ["Underlying reference", observed ? "$" + price(spot) : "—"],
     ["Last mark", observed ? "$" + fmt(row.mark) : "—"],
     [
@@ -103,11 +105,11 @@ function ContractInfo({ row, analytics, now }: Omit<Props, "quantity">) {
     ],
     [
       "Gross close / contract",
-      observed ? fmt(grossClosePrice(row)) + " USDA" : "—",
+      observed ? settlement(row.native_close ?? grossClosePrice(row), row.inverse) : "—",
     ],
     [
       "Last ask / contract",
-      observed && row.revision ? fmt(row.ask) + " USDA" : "—",
+      observed && row.revision ? settlement(row.native_ask ?? row.ask, row.inverse) : "—",
     ],
     [
       "Move to breakeven",

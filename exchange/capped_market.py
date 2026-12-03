@@ -91,11 +91,11 @@ class Market:
             series,
         )
 
-    def positions(self, buyer=None):
+    def positions(self, buyer=None, *, series_keys=None):
         filters = [104, MemcmpOpts(offset=0, bytes=b58encode((3).to_bytes(8, "little")).decode())]
         if buyer:
             filters.append(MemcmpOpts(offset=40, bytes=str(buyer)))
-        series = set(map(str, self.addresses))
+        series = set(map(str, self.addresses if series_keys is None else series_keys))
         items = self.rpc.get_program_accounts(PROGRAM, filters=filters).value
         positions = [Position.decode(item.pubkey, owned(item.account)) for item in items]
         return [p for p in positions if p.series in series]
