@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useMountEffect } from './hooks/useMountEffect';
 import { Sun, Moon } from 'lucide-react';
 import { useThemeStore } from './ThemeContext';
+import { launchDeskUrl } from './lib/deskRoutes';
 
 
 
@@ -211,7 +212,7 @@ export default function LandingPage() {
             }}>
               {mode === 'light' ? <Moon size={14}/> : <Sun size={14}/>}
             </button>
-            <a href="/app/devnet" className="launch-btn" style={{
+            <a href={launchDeskUrl} className="launch-btn" style={{
               fontFamily:MONO, fontSize:11, fontWeight:600, letterSpacing:'0.04em',
               padding:'8px 18px', borderRadius:0, textDecoration:'none', marginLeft:4,
               border:`1px solid ${t.ink}`, color:t.ink, background:'transparent', transition:'all 0.3s',
@@ -330,7 +331,7 @@ export default function LandingPage() {
             <p style={{ fontSize:14, color:t.dim, margin:'0 auto 30px', maxWidth:340, lineHeight:1.6, transition:'color 0.4s' }}>
               Sign in to open a simulated USDC account on Solana devnet.
             </p>
-            <a href="/app/devnet" className="cta-btn" style={{
+            <a href={launchDeskUrl} className="cta-btn" style={{
               display:'inline-flex', alignItems:'center', gap:8,
               fontFamily:MONO, fontSize:12, fontWeight:600, padding:'12px 32px', borderRadius:0,
               textDecoration:'none', background:t.ink, color:t.bg, transition:'all 0.3s', letterSpacing:'0.03em',

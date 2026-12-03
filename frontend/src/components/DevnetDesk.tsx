@@ -78,7 +78,7 @@ function PrivyDesk() {
       signer={signer}
       disconnect={logout}
       walletReady={ready && (!authenticated || walletsReady)}
-      connect={dismiss => <WalletPicker login={() => { dismiss(); login(); }} />}
+      openLogin={login}
     />
   );
 }
@@ -151,7 +151,7 @@ function StandardDesk() {
         await features["standard:disconnect"]?.disconnect();
         setSigner(current => current === signer ? null : current);
       }}
-      connect={() => <WalletPicker wallets={wallets} connect={connect} />}
+      walletPicker={<WalletPicker wallets={wallets} connect={connect} />}
     />
   );
 }
@@ -160,12 +160,14 @@ function Desk({
   signer,
   walletReady = true,
   disconnect,
-  connect,
+  openLogin,
+  walletPicker,
 }: {
   signer: Signer | null;
   walletReady?: boolean;
   disconnect: () => Promise<void>;
-  connect: (dismiss: () => void) => React.ReactNode;
+  openLogin?: () => void;
+  walletPicker?: React.ReactNode;
 }) {
   const [chain, setChain] = useState<Chain | null>(null),
     [account, setAccount] = useState<Account | null>(null);
@@ -288,7 +290,15 @@ function Desk({
     };
   }, [activeSymbol]);
   const data = analytics?.symbol === activeSymbol ? analytics : null;
-  const showWallet = () => setModal("wallet");
+  const showWallet = () => {
+    if (!owner && openLogin) {
+      if (!walletReady) return;
+      setModal(null);
+      openLogin();
+      return;
+    }
+    setModal("wallet");
+  };
   const currentAccount = account?.wallet === owner ? account : null;
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -480,7 +490,7 @@ function Desk({
         <WalletMenu key={owner} address={owner} view={showWallet} disconnect={disconnect} busy={busy} />
       ) : (
         <Button variant="ghost" className="wallet-trigger"
-          aria-haspopup="dialog" aria-expanded={modal === "wallet"} onClick={showWallet}>
+          aria-haspopup="dialog" disabled={!walletReady} onClick={showWallet}>
           Start trading
         </Button>
       )}
@@ -609,7 +619,7 @@ function Desk({
               <Button variant="outline" onClick={() => copy(owner)}>Copy address</Button>
             </>
           ) : (
-            connect(() => setModal(null))
+            walletPicker
           )}
           {copyMsg && <p role="status">{copyMsg}</p>}
         </Modal>

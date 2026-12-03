@@ -69,7 +69,15 @@ Railway supports private service domains and release-time database migrations. [
 
 ## Deploy on Vercel
 
-Choose `frontend/` as the root, Vite as the framework, `bun run build` as the build command, and `dist/` as the output. Set `VITE_API_URL=https://<your-railway-api-domain>`. For Privy, set `VITE_PRIVY_APP_ID` and register the Vercel origin in that app. With the app ID omitted, the desk uses installed Solana Wallet Standard wallets. If supplying `VITE_DEVNET_RPC`, use a browser-accessible devnet endpoint. Browser variables are public. Open `/app/devnet` to trade calls or puts. [Vercel Vite configuration](https://vercel.com/docs/frameworks/frontend/vite)
+Use one Vercel project with root directory `frontend/`, framework Vite, build command `bun run build`, and output directory `dist`. The same build serves the homepage at `https://aevra.fun` and opens Trade at `https://app.aevra.fun`. Development and preview deployments use `/` for the homepage and `/app/devnet` for Trade. [Vercel Vite configuration](https://vercel.com/docs/frameworks/frontend/vite)
+
+1. In the Vercel project's **Settings → Domains**, assign both `aevra.fun` and `app.aevra.fun` directly to Production. At the authoritative DNS provider, set the apex (`@`) and subdomain (`app`) records to the exact types and targets Vercel displays for each domain. Check that Vercel verifies both. [Vercel custom domains](https://vercel.com/docs/domains/working-with-domains/add-domain)
+2. In the frontend's Production build environment, set `VITE_API_URL` to the public HTTPS origin of the Railway API and `VITE_PRIVY_APP_ID` to the public Privy app ID. If providing `VITE_DEVNET_RPC`, use a browser-accessible devnet endpoint. Redeploy after changing build variables.
+3. In Privy **App settings → Domains → Allowed Origins**, add `https://app.aevra.fun`. In the Railway API's `CORS_ALLOWED_ORIGINS`, include the same origin in the comma-separated list and restart the API. [Privy allowed domains](https://docs.privy.io/recipes/react/allowed-domains)
+
+For Helius, set the secret `AEVRA_DEVNET_RPC` to the full devnet HTTPS RPC URL from your Helius dashboard on the Railway API and devnet workers. Locally, supply it in the backend process environment. Aevra already reads market state and prepares transactions through those services. Leave `VITE_DEVNET_RPC` unset to use public Solana devnet for the browser's transaction broadcasts and confirmation checks.
+
+Privy's browser SDK uses the public App ID during wallet login. Restrict the production origin to `https://app.aevra.fun`. For an invite-only devnet, enable **Users → Access Control → Allowlist** in Privy and add approved Solana wallet addresses. Existing users retain access. For public signup, Privy offers CAPTCHA to reduce automated login attempts. [Privy allowlist](https://docs.privy.io/user-management/users/managing-users/allowlist) · [Privy CAPTCHA](https://docs.privy.io/authentication/user-authentication/captcha)
 
 ### USDA faucet
 

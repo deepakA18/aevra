@@ -9,10 +9,7 @@ import {
 import { Moon, Sun } from "lucide-react";
 import { useThemeStore } from "./ThemeContext";
 
-export const screens = ["Trade", "Portfolio", "Vaults", "Faucet"] as const;
-export type Screen = (typeof screens)[number];
-const href = (s: Screen) =>
-  "/app/devnet" + (s === "Trade" ? "" : "/" + s.toLowerCase());
+import { deskPath as href, screens, type Screen } from "./lib/deskRoutes";
 const locationScreen = () =>
   screens.find(
     (s) =>
@@ -88,7 +85,7 @@ export default function App({
         <div className="mast-inner">
           <a
             className="wordmark"
-            href="/app/devnet"
+            href={href("Trade")}
             onClick={(e) => follow(e, "Trade")}
             aria-label="Aevra trading desk"
           >

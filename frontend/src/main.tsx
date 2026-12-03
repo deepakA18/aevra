@@ -8,6 +8,7 @@ import PaperDesk from './components/PaperDesk';
 const DevnetDesk = React.lazy(() => import('./components/DevnetDesk'));
 import LandingPage from './LandingPage';
 import InviteGate from './components/InviteGate';
+import { isTradingHost, deskPath, screens } from './lib/deskRoutes';
 import './globals.css';
 
 const isApp = /^\/app(\/|$)/.test(window.location.pathname);
@@ -18,6 +19,9 @@ if (retiredPage) {
   path = '/app/' + (retiredPage[1] || 'devnet');
   window.history.replaceState(window.history.state, '', path);
 }
+
+const isTradingRoute = /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|vaults|faucet))?$/.test(path)
+  || (isTradingHost && screens.some(screen => deskPath(screen) === (path || '/')));
 
 const paperScreens = new Map<string, 'ticket' | 'portfolio' | 'analysis'>([
   ['/app/paper', 'ticket'],
@@ -55,7 +59,7 @@ function TradingDesk() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|vaults|faucet))?$/.test(path) ? <TradingDesk /> : pilotScreen ? (
+    {isTradingRoute ? <TradingDesk /> : pilotScreen ? (
       <PrivyProviderWrapper>
         <ThemeSync />
         <PaperDesk screen={pilotScreen} pilot />

@@ -6,6 +6,19 @@ export default defineConfig(({ mode }) => {
   const rootDir = new URL('.', import.meta.url).pathname;
   const projectRoot = new URL('..', import.meta.url).pathname;
   const env = { ...loadEnv(mode, projectRoot, ''), ...loadEnv(mode, rootDir, '') };
+  // Vite publishes VITE_ variables in the browser bundle.
+  for (const [name, value] of Object.entries(env)) {
+    if (!name.startsWith('VITE_') || !value) continue;
+    if (name === 'VITE_PRIVY_APP_SECRET' || name === 'VITE_HELIUS_API_KEY') {
+      throw new Error(`${name} contains a server credential. Remove it from the frontend environment.`);
+    }
+    if (URL.canParse(value)) {
+      const url = new URL(value);
+      if (url.searchParams.has('api-key') || url.username || url.password) {
+        throw new Error(`${name} contains a credentialed URL. Configure private devnet RPC on Railway using AEVRA_DEVNET_RPC.`);
+      }
+    }
+  }
   const apiTarget = env.VITE_API_URL || 'http://localhost:8080';
   const wsTarget = apiTarget.replace(/^http/i, 'ws');
 
