@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMountEffect } from './hooks/useMountEffect';
-import { ArrowRight, Sun, Moon } from 'lucide-react';
+import { Sun, Moon } from 'lucide-react';
 import { useThemeStore } from './ThemeContext';
 
 
@@ -216,7 +216,7 @@ export default function LandingPage() {
               padding:'8px 18px', borderRadius:0, textDecoration:'none', marginLeft:4,
               border:`1px solid ${t.ink}`, color:t.ink, background:'transparent', transition:'all 0.3s',
               display:'inline-flex', alignItems:'center', gap:6,
-            }}>Launch app <ArrowRight size={12} strokeWidth={2.5}/></a>
+            }}>Launch app</a>
           </div>
         </nav>
 
@@ -334,7 +334,7 @@ export default function LandingPage() {
               display:'inline-flex', alignItems:'center', gap:8,
               fontFamily:MONO, fontSize:12, fontWeight:600, padding:'12px 32px', borderRadius:0,
               textDecoration:'none', background:t.ink, color:t.bg, transition:'all 0.3s', letterSpacing:'0.03em',
-            }}>Launch App <ArrowRight size={14} strokeWidth={2.5}/></a>
+            }}>Launch App</a>
           </FadeIn>
         </section>
 

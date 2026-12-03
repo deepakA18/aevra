@@ -1,13 +1,13 @@
 import { Button } from "@/components/ui/button";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   type MouseEvent,
   type ReactNode,
-  type CSSProperties,
 } from "react";
-import { Wallet, ArrowDownToLine } from "lucide-react";
-import { deskTheme } from "./theme";
+import { Moon, Sun } from "lucide-react";
+import { useThemeStore } from "./ThemeContext";
 
 export const screens = ["Trade", "Portfolio"] as const;
 export type Screen = (typeof screens)[number];
@@ -18,15 +18,26 @@ const locationScreen = () =>
     (s) =>
       s.toLowerCase() === location.pathname.replace(/\/$/, "").split("/").pop(),
   ) ?? "Trade";
-export function useDeskNavigation() {
-  const [screen, set] = useState<Screen>(locationScreen);
-  useEffect(() => {
-    const update = () => set(locationScreen());
+export function useDeskNavigation(connected: boolean, walletReady: boolean) {
+  const [requested, set] = useState<Screen>(locationScreen);
+  const screen = connected ? requested : "Trade";
+  useLayoutEffect(() => {
+    function update() {
+      const target = locationScreen();
+      if (target === "Portfolio" && !connected && walletReady) {
+        history.replaceState(null, "", href("Trade"));
+        set("Trade");
+      } else {
+        set(target);
+      }
+    }
+    update();
     window.addEventListener("popstate", update);
     return () => window.removeEventListener("popstate", update);
-  }, []);
+  }, [connected, walletReady]);
   function navigate(to: Screen) {
-    if (to !== screen) {
+    if (to === "Portfolio" && !connected) return;
+    if (to !== requested) {
       history.pushState(null, "", href(to));
       set(to);
       window.scrollTo(0, 0);
@@ -39,6 +50,7 @@ export function useDeskNavigation() {
 }
 export default function App({
   screen,
+  connected,
   navigate,
   wallet,
   deposit,
@@ -46,12 +58,15 @@ export default function App({
   children,
 }: {
   screen: Screen;
+  connected: boolean;
   navigate: (s: Screen) => void;
   wallet: ReactNode;
   deposit: () => void;
   ticker: ReactNode;
   children: ReactNode;
 }) {
+  const { mode, toggle } = useThemeStore();
+  const themeLabel = mode === "dark" ? "Switch to light theme" : "Switch to dark theme";
   function follow(e: MouseEvent, s: Screen) {
     if (
       !e.ctrlKey &&
@@ -65,7 +80,7 @@ export default function App({
     }
   }
   return (
-    <div className="aevra-terminal" style={deskTheme as CSSProperties}>
+    <div className="aevra-terminal">
       <a className="skip" href="#workspace">
         Skip to workspace
       </a>
@@ -85,7 +100,11 @@ export default function App({
             aevra
           </a>
           <nav aria-label="Workspace">
-            {screens.map((s) => (
+            {screens.map((s) => s === "Portfolio" && !connected ? (
+              <button key={s} type="button" disabled title="Connect your wallet to view Portfolio">
+                {s}
+              </button>
+            ) : (
               <a
                 key={s}
                 href={href(s)}
@@ -97,13 +116,14 @@ export default function App({
             ))}
           </nav>
           <div className="head-tools">
-            <Button className="deposit" onClick={deposit}>
-              <ArrowDownToLine size={15} /> Deposit
+            <Button variant="ghost" size="icon" className="theme-toggle"
+              aria-label={themeLabel} title={themeLabel} onClick={toggle}>
+              {mode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
             </Button>
-            <div className="wallet">
-              <Wallet size={15} />
-              {wallet}
-            </div>
+            <Button className="deposit" onClick={deposit}>
+              Deposit
+            </Button>
+            {wallet}
           </div>
         </div>
       </header>
@@ -111,6 +131,7 @@ export default function App({
       <main id="workspace" className="terminal-main">
         {children}
       </main>
+      <footer className="desk-footer">Aevra</footer>
     </div>
   );
 }

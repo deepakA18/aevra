@@ -1,11 +1,14 @@
 import { type ReactNode } from 'react';
-import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit';
+import { createSolanaRpcSubscriptions } from '@solana/kit';
+import { useThemeStore } from '../ThemeContext';
+import { devnetRpc } from './devnetRpc';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { toSolanaWalletConnectors } from '@privy-io/react-auth/solana';
 
 const appId = import.meta.env.VITE_PRIVY_APP_ID as string | undefined;
 
 export function PrivyProviderWrapper({ children }: { children: ReactNode }) {
+  const mode = useThemeStore(s => s.mode);
   if (!appId) {
     return <>{children}</>;
   }
@@ -17,8 +20,8 @@ export function PrivyProviderWrapper({ children }: { children: ReactNode }) {
         // Wallet-only login — no email/social needed for a Solana trading app.
         loginMethods: ['wallet'],
         appearance: {
-          theme: 'dark',
-          accentColor: '#00e5ff',
+          theme: mode,
+          accentColor: mode === 'light' ? '#176079' : '#00e5ff',
           showWalletLoginFirst: true,
           // Only show Solana wallets in the connect modal.
           walletChainType: 'solana-only',
@@ -31,7 +34,7 @@ export function PrivyProviderWrapper({ children }: { children: ReactNode }) {
         solana: {
           rpcs: {
             'solana:devnet': {
-              rpc: createSolanaRpc('https://api.devnet.solana.com'),
+              rpc: devnetRpc,
               rpcSubscriptions: createSolanaRpcSubscriptions('wss://api.devnet.solana.com'),
               blockExplorerUrl: 'https://explorer.solana.com/?cluster=devnet',
             },

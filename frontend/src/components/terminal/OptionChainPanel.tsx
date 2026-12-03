@@ -5,7 +5,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { ArrowDownRight, ArrowUpRight, Crosshair } from "lucide-react";
+import { Crosshair } from "lucide-react";
 import { fmt, grossClosePrice, valid, type Row, type Analytics } from "./model";
 
 const book = ["Bid / close", "Mark", "Ask"] as const;
@@ -384,11 +384,11 @@ export function OptionChainPanel({
       </div>
       <div className="ladder-titles">
         <b>
-          Calls <ArrowUpRight size={14} aria-hidden="true" />
+          Calls
         </b>
         <b>Strike</b>
         <b>
-          Puts <ArrowDownRight size={14} aria-hidden="true" />
+          Puts
         </b>
       </div>
       <div className="chain-ladder" ref={ladder}>

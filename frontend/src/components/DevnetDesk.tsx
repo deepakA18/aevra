@@ -5,15 +5,18 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useWallets, useSignTransaction } from "@privy-io/react-auth/solana";
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet } from "@wallet-standard/base";
-import type { StandardConnectFeature } from "@wallet-standard/features";
+import type { StandardConnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 import type { SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
-import { Connection, Transaction, SendTransactionError } from "@solana/web3.js";
-import { getBase58Decoder } from "@solana/kit";
+import {
+  type Base64EncodedWireTransaction, type Signature, isSolanaError,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+} from "@solana/kit";
+import { devnetRpc as rpc } from "../lib/devnetRpc";
+import { signPreparedTransaction } from "../lib/signedTransaction";
 import { fetchJSON } from "../lib/api";
 import App, { useDeskNavigation } from "../App";
 import {
   ChevronDown,
-  ArrowUpRight,
   Wallet as WalletIcon,
   Copy,
 } from "lucide-react";
@@ -36,6 +39,7 @@ import { MarketPanel } from "./terminal/MarketPanel";
 import { PayoffPanel } from "./terminal/PayoffPanel";
 import { PriceChart } from "./terminal/Charts";
 import { Portfolio, History } from "./terminal/Portfolio";
+import { WalletPicker } from "./terminal/WalletPicker";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
 
@@ -43,19 +47,13 @@ type Signer = {
   address: string;
   sign: (tx: Uint8Array) => Promise<Uint8Array>;
 };
-type Pending = { signature: string; wire: string; height: number };
-const rpc = new Connection(
-  import.meta.env.VITE_DEVNET_RPC || "https://api.devnet.solana.com",
-  "confirmed",
-);
+type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number };
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-const decode = (s: string) => Uint8Array.from(atob(s), (x) => x.charCodeAt(0));
-const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const api = "/api/devnet";
 
 function PrivyDesk() {
-  const { login, authenticated } = usePrivy();
-  const { wallets } = useWallets();
+  const { login, authenticated, ready } = usePrivy();
+  const { wallets, ready: walletsReady } = useWallets();
   const { signTransaction } = useSignTransaction();
   const wallet = authenticated ? wallets[0] : undefined;
   const signer = wallet
@@ -74,14 +72,14 @@ function PrivyDesk() {
   return (
     <Desk
       signer={signer}
-      connect={<Button variant="outline" onClick={() => login()}>Connect wallet</Button>}
+      walletReady={ready && (!authenticated || walletsReady)}
+      connect={dismiss => <WalletPicker login={() => { dismiss(); login(); }} />}
     />
   );
 }
 function StandardDesk() {
   const [wallets, setWallets] = useState<readonly Wallet[]>([]);
-  const [signer, setSigner] = useState<Signer | null>(null);
-  const [error, setError] = useState("");
+  const [signer, setSigner] = useState<(Signer & { wallet: Wallet }) | null>(null);
   useEffect(() => {
     const registry = getWallets();
     const sync = () =>
@@ -103,52 +101,58 @@ function StandardDesk() {
       b();
     };
   }, []);
+  useEffect(() => {
+    if (!signer) return;
+    const { wallet, address } = signer;
+    const events = (wallet.features as Partial<StandardEventsFeature>)["standard:events"];
+    const offChange = events?.on("change", ({ accounts }) => {
+      if (accounts && !accounts.some(a => a.address === address && a.chains.includes("solana:devnet"))) {
+        setSigner(null);
+      }
+    });
+    const offUnregister = getWallets().on("unregister", (...removed) => {
+      if (removed.includes(wallet)) setSigner(null);
+    });
+    return () => {
+      offChange?.();
+      offUnregister();
+    };
+  }, [signer]);
   async function connect(w: Wallet) {
-    try {
-      const f = w.features as StandardConnectFeature &
-        SolanaSignTransactionFeature;
-      const { accounts } = await f["standard:connect"].connect();
-      const account = accounts.find((a) => a.chains.includes("solana:devnet"));
-      if (!account) throw Error("Select a devnet-compatible wallet account.");
-      setSigner({
-        address: account.address,
-        sign: async (transaction) =>
-          (
-            await f["solana:signTransaction"].signTransaction({
-              account,
-              transaction,
-              chain: "solana:devnet",
-            })
-          )[0].signedTransaction,
-      });
-    } catch (e) {
-      setError(String(e));
-    }
+    const f = w.features as StandardConnectFeature &
+      SolanaSignTransactionFeature;
+    const { accounts } = await f["standard:connect"].connect();
+    const account = accounts.find((a) => a.chains.includes("solana:devnet"));
+    if (!account) throw Error("Select a devnet-compatible wallet account.");
+    setSigner({
+      wallet: w,
+      address: account.address,
+      sign: async (transaction) =>
+        (
+          await f["solana:signTransaction"].signTransaction({
+            account,
+            transaction,
+            chain: "solana:devnet",
+          })
+        )[0].signedTransaction,
+    });
   }
   return (
     <Desk
       signer={signer}
-      connect={
-        <>
-          {wallets.map((w) => (
-            <Button variant="outline" key={w.name} onClick={() => connect(w)}>
-              Connect {w.name}
-            </Button>
-          ))}
-          {!wallets.length && "Connect a Solana wallet with devnet enabled."}
-          {error}
-        </>
-      }
+      connect={() => <WalletPicker wallets={wallets} connect={connect} />}
     />
   );
 }
 
 function Desk({
   signer,
+  walletReady = true,
   connect,
 }: {
   signer: Signer | null;
-  connect: React.ReactNode;
+  walletReady?: boolean;
+  connect: (dismiss: () => void) => React.ReactNode;
 }) {
   const [chain, setChain] = useState<Chain | null>(null),
     [account, setAccount] = useState<Account | null>(null);
@@ -222,7 +226,7 @@ function Desk({
       clearTimeout(timer);
     };
   }, [refresh, history]);
-  const { screen, navigate } = useDeskNavigation();
+  const { screen, navigate } = useDeskNavigation(!!owner, walletReady);
   const [activeSymbol, setSymbol] = useState("SOL");
   const rows = chain?.series.filter((s) => s.symbol === activeSymbol) ?? [];
   const row =
@@ -286,7 +290,7 @@ function Desk({
     const state = (
       await rpc.getSignatureStatuses([p.signature], {
         searchTransactionHistory: true,
-      })
+      }).send()
     ).value[0];
     if (state?.err) {
       localStorage.removeItem(storage);
@@ -295,20 +299,20 @@ function Desk({
     }
     if (state?.confirmationStatus !== "finalized") {
       if (!state) {
-        if ((await rpc.getBlockHeight("finalized")) > p.height)
+        if ((await rpc.getBlockHeight({ commitment: "finalized" }).send()) > BigInt(p.height))
           throw Error(
             "Signature expired with no confirmed result. Reconcile the receipt before placing another order.",
           );
         try {
-          await rpc.sendRawTransaction(decode(p.wire), {
+          await rpc.sendTransaction(p.wire, {
+            encoding: "base64",
             skipPreflight: false,
             preflightCommitment: "confirmed",
-          });
+          }).send();
         } catch (e) {
           if (
             firstSend &&
-            e instanceof SendTransactionError &&
-            /simulation failed/i.test(e.message)
+            isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)
           ) {
             localStorage.removeItem(storage);
             setPending(false);
@@ -322,7 +326,7 @@ function Desk({
         const status = (
           await rpc.getSignatureStatuses([p.signature], {
             searchTransactionHistory: true,
-          })
+          }).send()
         ).value[0];
         if (status?.err) {
           localStorage.removeItem(storage);
@@ -350,7 +354,7 @@ function Desk({
         { ifAvailable: true },
         async (lock) => {
           if (!lock) throw Error("An order is in progress in another tab.");
-          if ((await rpc.getGenesisHash()) !== genesis)
+          if ((await rpc.getGenesisHash().send()) !== genesis)
             throw Error("Expected Solana devnet.");
           const stored = localStorage.getItem(storage);
           if (stored) {
@@ -376,23 +380,8 @@ function Desk({
               minimum_net: position ? Math.floor(position.net * 0.99) : 0,
             }),
           });
-          const wire = await signer.sign(decode(t.transaction));
-          const tx = Transaction.from(wire);
-          if (
-            !tx.signature ||
-            !tx.verifySignatures() ||
-            !tx
-              .serializeMessage()
-              .equals(
-                Transaction.from(decode(t.transaction)).serializeMessage(),
-              )
-          )
-            throw Error("Wallet signature or message mismatch.");
-          const p = {
-            signature: getBase58Decoder().decode(tx.signature),
-            wire: encode(wire),
-            height: t.last_valid_height,
-          };
+          const signed = await signPreparedTransaction(t.transaction, signer.address, signer.sign);
+          const p: Pending = { ...signed, height: t.last_valid_height };
           localStorage.setItem(storage, JSON.stringify(p));
           setLast(p.signature);
           setPending(true);
@@ -449,6 +438,7 @@ function Desk({
   };
   return (
     <App
+      connected={!!owner}
       ticker={<MarketTicker chain={chain} />}
       screen={screen}
       navigate={(s) => {
@@ -457,9 +447,10 @@ function Desk({
         navigate(s);
       }}
       wallet={
-        <Button onClick={showWallet}>
-          {owner ? owner.slice(0, 4) + "…" + owner.slice(-4) : "Wallet"}{" "}
-          <ChevronDown size={12} />
+        <Button variant="ghost" className="wallet-trigger" data-connected={!!owner}
+          aria-haspopup="dialog" aria-expanded={modal === "wallet"} onClick={showWallet}>
+          {owner ? owner.slice(0, 4) + "…" + owner.slice(-4) : "Start trading"}
+          {owner && <ChevronDown size={12} aria-hidden="true" />}
         </Button>
       }
       deposit={() => setModal("deposit")}
@@ -503,7 +494,7 @@ function Desk({
                 <DeskDivider axis="height" />
               </div>
               <Tabs defaultValue="Positions" render={<section />} className="account-dock panel">
-                <TabsList activateOnFocus aria-label="Account view" className="dock-nav">
+                <TabsList activateOnFocus variant="underline" aria-label="Account view" className="underline-tabs">
                   <TabsTab value="Positions">Positions</TabsTab>
                   <TabsTab value="Activity">Activity</TabsTab>
                 </TabsList>
@@ -535,7 +526,7 @@ function Desk({
             onClick={() => setModal("sheet")}
             disabled={!row}
           >
-            Open order ticket <ArrowUpRight size={16} />
+            Open order ticket
           </Button>
         </>
       )}
@@ -552,14 +543,13 @@ function Desk({
         </p>
       )}
       <div className="txn-status" role="status" hidden={!msg && !last}>
-        {msg} {last && <a href={explorer(last)}>View transaction ↗</a>}
+        {msg} {last && <a href={explorer(last)}>View transaction</a>}
       </div>
       {pending && (
         <Button variant="outline" disabled={busy} onClick={() => trade()}>
           Check pending transaction
         </Button>
       )}
-      <footer className="desk-footer">Aevra</footer>
       {modal === "sheet" && (
         <Modal title="Trade" sheet close={() => setModal(null)}>
           {ticket}
@@ -567,7 +557,7 @@ function Desk({
         </Modal>
       )}
       {modal === "wallet" && (
-        <Modal title="Wallet" close={() => setModal(null)}>
+        <Modal title={owner ? "Wallet" : "Connect wallet"} walletPicker={!owner} close={() => setModal(null)}>
           {owner ? (
             <>
               <p className="address">{owner}</p>
@@ -582,9 +572,9 @@ function Desk({
               <Button variant="outline" onClick={() => copy(owner)}>Copy address</Button>
             </>
           ) : (
-            <div className="connect-actions">{connect}</div>
+            connect(() => setModal(null))
           )}
-          <p>{copyMsg}</p>
+          {copyMsg && <p role="status">{copyMsg}</p>}
         </Modal>
       )}
       {modal === "deposit" && (
@@ -619,7 +609,7 @@ function Desk({
               target="_blank"
               rel="noreferrer"
             >
-              Get devnet SOL ↗
+              Get devnet SOL
             </a>{" "}
             for network fees and account rent.
           </p>

@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { existsSync } from 'node:fs';
 
 export default defineConfig(({ mode }) => {
   const rootDir = new URL('.', import.meta.url).pathname;
@@ -8,9 +9,14 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.VITE_API_URL || 'http://localhost:8080';
   const wsTarget = apiTarget.replace(/^http/i, 'ws');
 
+  const bundledLibrary = new URL('./public/charting_library/charting_library.esm.js', import.meta.url);
+  const chartLibraryPath = env.VITE_TRADINGVIEW_LIBRARY_PATH?.trim() ||
+    (existsSync(bundledLibrary) ? '/charting_library/' : '');
+
   return {
     plugins: [react()],
     define: {
+      'import.meta.env.VITE_TRADINGVIEW_LIBRARY_PATH': JSON.stringify(chartLibraryPath),
       'import.meta.env.VITE_PRIVY_APP_ID': JSON.stringify(env.VITE_PRIVY_APP_ID || env.PRIVY_APP_ID || ''),
     },
     resolve: {

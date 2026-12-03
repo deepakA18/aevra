@@ -2,7 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { Toaster } from 'sonner';
 import { PrivyProviderWrapper } from './lib/privy';
-import { ThemeSync } from './ThemeContext';
+import { ThemeSync, useThemeStore } from './ThemeContext';
+import { deskThemes } from './theme';
 import PaperDesk from './components/PaperDesk';
 const DevnetDesk = React.lazy(() => import('./components/DevnetDesk'));
 import LandingPage from './LandingPage';
@@ -33,9 +34,28 @@ const pilotScreen =
       ]).get(path)
     : undefined;
 
+function TradingDesk() {
+  const mode = useThemeStore(s => s.mode);
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', mode === 'dark');
+    root.dataset.deskTheme = mode;
+    for (const [property, value] of Object.entries(deskThemes[mode])) {
+      root.style.setProperty(property, value);
+    }
+  }, [mode]);
+  return (
+    <PrivyProviderWrapper>
+      <React.Suspense fallback={<main className="desk-loading">Loading Aevra…</main>}>
+        <DevnetDesk />
+      </React.Suspense>
+    </PrivyProviderWrapper>
+  );
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/^\/app(?:\/devnet)?(?:\/(?:trade|portfolio))?$/.test(path) ? <PrivyProviderWrapper><React.Suspense fallback={<main className="desk-loading">Loading Aevra…</main>}><DevnetDesk/></React.Suspense></PrivyProviderWrapper> : pilotScreen ? (
+    {/^\/app(?:\/devnet)?(?:\/(?:trade|portfolio))?$/.test(path) ? <TradingDesk /> : pilotScreen ? (
       <PrivyProviderWrapper>
         <ThemeSync />
         <PaperDesk screen={pilotScreen} pilot />

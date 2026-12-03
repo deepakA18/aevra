@@ -44,9 +44,19 @@ export const MONO = "'JetBrains Mono', 'SFMono-Regular', 'Menlo', monospace";
 export const SANS = "'Outfit', system-ui, sans-serif";
 
 // Aevra's devnet workspace.
-export const deskTheme = {
+const darkDesk = {
   '--desk-paper': '#0b0b0c', '--desk-panel': '#151516', '--desk-inset': '#232325',
   '--desk-ink': '#f5f5f4', '--desk-muted': '#aaa9ad', '--desk-line': '#303033',
   '--desk-accent': '#f4f4f2', '--desk-wash': '#313133', '--desk-chart': '#c9cbd0',
   '--desk-gain': '#58de82', '--desk-loss': '#ff797d',
+} as const;
+
+export const deskThemes = {
+  dark: darkDesk,
+  light: {
+    '--desk-paper': '#f4f5f6', '--desk-panel': '#ffffff', '--desk-inset': '#f0f1f3',
+    '--desk-ink': '#191c20', '--desk-muted': '#575f69', '--desk-line': '#d8dce1',
+    '--desk-accent': '#20262d', '--desk-wash': '#e3e7eb', '--desk-chart': '#47576a',
+    '--desk-gain': '#137144', '--desk-loss': '#b63346',
+  },
 } as const;

@@ -6,11 +6,13 @@ export function Modal({
   close,
   children,
   sheet = false,
+  walletPicker = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
   sheet?: boolean;
+  walletPicker?: boolean;
 }) {
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   return (
@@ -21,7 +23,7 @@ export function Modal({
       }}
     >
       <DialogPopup
-        className={"desk-modal" + (sheet ? " sheet" : "")}
+        className={walletPicker ? "desk-modal wallet-popup" : sheet ? "desk-modal sheet" : "desk-modal"}
         portalProps={{
           container: document.querySelector<HTMLElement>(".aevra-terminal"),
         }}

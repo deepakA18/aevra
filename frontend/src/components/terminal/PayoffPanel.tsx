@@ -153,7 +153,7 @@ export function PayoffPanel(props: Props) {
         <TabsList
           activateOnFocus
           variant="underline"
-          className="analysis-tabs"
+          className="underline-tabs"
           aria-label="Contract analysis"
         >
           {tabs.map((tab) => (

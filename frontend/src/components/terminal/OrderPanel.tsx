@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { Minus, Plus, ArrowUpRight } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
 import { Modal } from "./Modal";
@@ -177,7 +177,7 @@ export function OrderPanel({
             : wallet()
         }
       >
-        {owner ? "Review order" : "Connect wallet"} <ArrowUpRight size={16} />
+        {owner ? "Review order" : "Connect wallet"}
       </Button>
       <details>
         <summary>Contract details &amp; Greeks</summary>

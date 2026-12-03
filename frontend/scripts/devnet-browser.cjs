@@ -1,6 +1,10 @@
 // Run with a dedicated funded devnet test key and a local frontend. The key stays in Node.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const { Keypair, Transaction } = require("@solana/web3.js");
+const {
+  createKeyPairSignerFromBytes, getAddressEncoder, getBase64Encoder,
+  getBase64EncodedWireTransaction, getCompiledTransactionMessageDecoder,
+  getTransactionDecoder, signTransaction,
+} = require("@solana/kit");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -11,10 +15,8 @@ const keyPath = path.resolve(
   __dirname,
   "../../.keys/phoenix-maker/browser-buyer.json",
 );
-const key = Keypair.fromSecretKey(
-  Uint8Array.from(JSON.parse(readFileSync(keyPath, "utf8"))),
-);
 (async () => {
+  const key = await createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(keyPath, "utf8"))));
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
     const page = await browser.newPage();
@@ -22,15 +24,17 @@ const key = Keypair.fromSecretKey(
     page.on("pageerror", (e) => console.error("Browser error", e.message));
     await page.exposeBinding("signTestTrade", async ({ frame }, wire) => {
       assert.equal(new URL(frame.url()).origin, url.origin);
-      const tx = Transaction.from(Buffer.from(wire, "base64"));
-      assert(tx.feePayer.equals(key.publicKey));
-      const ix = tx.instructions.at(-1);
-      assert.equal(ix.programId.toBase58(), manifest.program);
-      assert.equal(ix.keys[0].pubkey.toBase58(), manifest.vault);
-      assert.equal(ix.keys[3].pubkey.toBase58(), key.publicKey.toBase58());
+      const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
+      const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+      assert.equal(message.version, "legacy");
+      const accounts = message.staticAccounts;
+      assert.equal(accounts[0], key.address);
+      const ix = message.instructions.at(-1);
+      assert.equal(accounts[ix.programAddressIndex], manifest.program);
+      assert.equal(accounts[ix.accountIndices[0]], manifest.vault);
+      assert.equal(accounts[ix.accountIndices[3]], key.address);
       assert([6, 7].includes(ix.data[0]));
-      tx.partialSign(key);
-      return tx.serialize().toString("base64");
+      return getBase64EncodedWireTransaction(await signTransaction([key.keyPair], tx));
     });
     await page.addInitScript(
       ({ address, bytes }) => {
@@ -74,13 +78,13 @@ const key = Keypair.fromSecretKey(
         );
       },
       {
-        address: key.publicKey.toBase58(),
-        bytes: [...key.publicKey.toBytes()],
+        address: key.address,
+        bytes: [...getAddressEncoder().encode(key.address)],
       },
     );
     await page.goto(url.href);
     async function connect() {
-      await page.getByRole("button", { name: "Wallet", exact: true }).click();
+      await page.getByRole("button", { name: "Start trading", exact: true }).click();
       await page
         .getByRole("button", { name: "Connect Devnet acceptance" })
         .click();

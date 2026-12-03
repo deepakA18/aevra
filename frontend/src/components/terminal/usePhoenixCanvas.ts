@@ -14,6 +14,8 @@ import {
   type PriceSource,
   type Resolution,
 } from "./phoenixCandles";
+import { useThemeStore } from "../../ThemeContext";
+import { deskThemes } from "../../theme";
 import { price } from "./model";
 
 export const comparisonId = "PHOENIX_COMPARE";
@@ -48,6 +50,7 @@ export function usePhoenixCanvas(
   compare: string,
   rangeDays: number,
 ) {
+  const mode = useThemeStore(s => s.mode);
   const host = useRef<HTMLDivElement>(null);
   const [chart, setChart] = useState<Chart | null>(null);
   const [status, setStatus] = useState("");
@@ -58,35 +61,57 @@ export function usePhoenixCanvas(
       setStatus("The chart could not start.");
       return;
     }
-    instance.setStyles("dark");
+    instance.setOffsetRightDistance(24);
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth && element.clientHeight) instance.resize();
+    });
+    observer.observe(element);
+    setChart(instance);
+    return () => {
+      observer.disconnect();
+      dispose(instance);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!chart) return;
+    const deskTheme = deskThemes[mode];
+    chart.setStyles(mode);
+    const changeColors = {
+      upColor: deskTheme["--desk-gain"],
+      downColor: deskTheme["--desk-loss"],
+      noChangeColor: deskTheme["--desk-muted"],
+    };
     const axis = {
       axisLine: { show: false },
       tickLine: { show: false },
-      tickText: { color: "#97a1b2", size: 11 },
+      tickText: { color: deskTheme["--desk-muted"], size: 11 },
     };
-    instance.setStyles({
+    chart.setStyles({
       grid: {
-        horizontal: { color: "#20242b", style: LineType.Solid },
-        vertical: { color: "#20242b", style: LineType.Solid },
+        horizontal: { color: deskTheme["--desk-line"], style: LineType.Solid },
+        vertical: { color: deskTheme["--desk-line"], style: LineType.Solid },
       },
       xAxis: axis,
       yAxis: axis,
-      separator: { color: "#22262d" },
+      separator: { color: deskTheme["--desk-line"] },
       candle: {
         bar: {
-          upColor: "#32cf85",
-          downColor: "#f05a69",
-          upBorderColor: "#32cf85",
-          downBorderColor: "#f05a69",
-          upWickColor: "#32cf85",
-          downWickColor: "#f05a69",
+          ...changeColors,
+          upBorderColor: deskTheme["--desk-gain"],
+          downBorderColor: deskTheme["--desk-loss"],
+          upWickColor: deskTheme["--desk-gain"],
+          downWickColor: deskTheme["--desk-loss"],
         },
-        priceMark: { high: { show: false }, low: { show: false } },
+        priceMark: {
+          high: { show: false }, low: { show: false },
+          last: { ...changeColors, text: { color: deskTheme["--desk-panel"] } },
+        },
         tooltip: {
-          text: { color: "#aeb8c8", size: 12 },
+          text: { color: deskTheme["--desk-muted"], size: 12 },
           custom: ({ current }: { current: KLineData | null }) => {
             if (!current) return [];
-            const color = current.close >= current.open ? "#51d69b" : "#f07885";
+            const color = current.close >= current.open ? deskTheme["--desk-gain"] : deskTheme["--desk-loss"];
             const legend = (["open", "high", "low", "close"] as const).map(
               (key) => ({
                 title: key[0].toUpperCase() + " ",
@@ -107,19 +132,10 @@ export function usePhoenixCanvas(
           },
         },
       },
-      overlay: { line: { color: "#e8ab69" }, point: { color: "#e8ab69" } },
+      indicator: { ohlc: changeColors, bars: [{ ...changeColors }] },
+      overlay: { line: { color: deskTheme["--desk-chart"] }, point: { color: deskTheme["--desk-chart"] } },
     });
-    instance.setOffsetRightDistance(24);
-    const observer = new ResizeObserver(() => {
-      if (element.clientWidth && element.clientHeight) instance.resize();
-    });
-    observer.observe(element);
-    setChart(instance);
-    return () => {
-      observer.disconnect();
-      dispose(instance);
-    };
-  }, []);
+  }, [chart, mode]);
 
   useEffect(() => {
     if (!chart) return;

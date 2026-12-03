@@ -205,7 +205,7 @@ export function DepositDialog({ open, onClose, userId, masterWallet, agentWallet
                   onMouseEnter={e => (e.currentTarget.style.textDecoration = 'underline')}
                   onMouseLeave={e => (e.currentTarget.style.textDecoration = 'none')}
                 >
-                  Claim Faucet →
+                  Claim Faucet
                 </a>
               </div>
 
@@ -303,7 +303,7 @@ export function DepositDialog({ open, onClose, userId, masterWallet, agentWallet
                   onMouseEnter={e => (e.currentTarget.style.textDecoration = 'underline')}
                   onMouseLeave={e => (e.currentTarget.style.textDecoration = 'none')}
                 >
-                  Claim Faucet →
+                  Claim Faucet
                 </a>
               </div>
 
@@ -365,7 +365,7 @@ export function DepositDialog({ open, onClose, userId, masterWallet, agentWallet
                     rel="noopener noreferrer"
                     style={{ color: ACCENT, textDecoration: 'underline', fontSize: 10 }}
                   >
-                    View on Solana Explorer →
+                    View on Solana Explorer
                   </a>
                 </>
               ) : (
@@ -556,7 +556,7 @@ export function WithdrawDialog({ open, onClose, userId, masterWallet, withdrawab
                     rel="noopener noreferrer"
                     style={{ color: ACCENT, textDecoration: 'underline', fontSize: 10 }}
                   >
-                    View on Solana Explorer →
+                    View on Solana Explorer
                   </a>
                 </>
               ) : (

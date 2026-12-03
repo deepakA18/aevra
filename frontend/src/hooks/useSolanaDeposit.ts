@@ -1,33 +1,39 @@
-/**
- * useSolanaDeposit — real on-chain deposit and withdrawal via Phantom + platform vault.
- *
- * Deposit flow:
- *   1. POST /collateral/deposit/prepare  → { tx_base64 }
- *   2. Deserialize → Phantom.signAndSendTransaction(tx)
- *   3. POST /collateral/deposit/verify   → credit DB
- *
- * Withdrawal flow:
- *   1. POST /collateral/withdraw  → vault signs on-chain, deducts DB
- */
-
 import { useState, useCallback } from 'react';
-import { Connection, PublicKey, SystemProgram, LAMPORTS_PER_SOL, Transaction } from '@solana/web3.js';
+import {
+  address, appendTransactionMessageInstruction, compileTransaction, createNoopSigner,
+  createSolanaRpc, createTransactionMessage, getBase58Decoder, getBase64Encoder,
+  getTransactionDecoder, getTransactionEncoder, pipe, setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash, signature as parseSignature,
+  type ReadonlyUint8Array,
+} from '@solana/kit';
+import { getTransferSolInstruction } from '@solana-program/system';
+import { getWallets } from '@wallet-standard/app';
+import type { StandardConnectFeature } from '@wallet-standard/features';
+import type { SolanaSignAndSendTransactionFeature } from '@solana/wallet-standard-features';
 import { fetchJSON, resolveAbsoluteUrl } from '../lib/api';
 
-const RPC_PROXY = resolveAbsoluteUrl('/api/rpc');
+const rpc = createSolanaRpc(resolveAbsoluteUrl('/api/rpc'));
+const chain = 'solana:devnet';
 
-// Phantom window provider type
-interface PhantomProvider {
-  isPhantom?: boolean;
-  signAndSendTransaction: (tx: Transaction) => Promise<{ signature: string }>;
-}
+async function sendWithPhantom(payer: string, bytes: ReadonlyUint8Array) {
+  const transaction = getTransactionDecoder().decode(bytes);
+  if (Object.keys(transaction.signatures)[0] !== payer)
+    throw Error('Transaction requires a different fee payer.');
 
-function getPhantom(): PhantomProvider {
-  const phantom = (window as any).solana as PhantomProvider | undefined;
-  if (!phantom?.isPhantom) {
-    throw new Error('Phantom wallet not found — please install the Phantom extension');
-  }
-  return phantom;
+  const wallet = getWallets().get().find(wallet => wallet.name === 'Phantom' &&
+    wallet.chains.includes(chain) && 'standard:connect' in wallet.features &&
+    'solana:signAndSendTransaction' in wallet.features);
+  if (!wallet) throw Error('Connect Phantom with devnet enabled.');
+  const features = wallet.features as StandardConnectFeature & SolanaSignAndSendTransactionFeature;
+  const match = (accounts: typeof wallet.accounts) => accounts.find(account =>
+    account.address === payer && account.chains.includes(chain) &&
+    account.features.includes('solana:signAndSendTransaction'));
+  const account = match(wallet.accounts) ?? match((await features['standard:connect'].connect()).accounts);
+  if (!account) throw Error('Select the funding wallet in Phantom.');
+  const [result] = await features['solana:signAndSendTransaction'].signAndSendTransaction({
+    account, chain, transaction: new Uint8Array(bytes),
+  });
+  return parseSignature(getBase58Decoder().decode(result.signature));
 }
 
 interface PrepareResponse {
@@ -106,13 +112,8 @@ export function useSolanaDeposit() {
         body: JSON.stringify({ user, wallet_address: walletAddress, amount, mint, decimals }),
       });
 
-      // Step 2: Deserialize the base64 tx and send to Phantom for signing + broadcast
       setStatus('awaiting_wallet');
-      const txBytes = Uint8Array.from(atob(prepared.tx_base64), c => c.charCodeAt(0));
-      const tx = Transaction.from(txBytes);
-
-      const phantom = getPhantom();
-      const { signature } = await phantom.signAndSendTransaction(tx);
+      const signature = await sendWithPhantom(walletAddress, getBase64Encoder().encode(prepared.tx_base64));
       setLastTx(signature);
 
       // Step 3: Wait briefly for on-chain confirmation then verify with backend
@@ -190,43 +191,39 @@ export function useSolanaDeposit() {
 
     try {
       setStatus('preparing');
-      const connection = new Connection(RPC_PROXY, 'confirmed');
-      const lamports = Math.round(solAmount * LAMPORTS_PER_SOL);
-
-      const tx = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: new PublicKey(fromWallet),
-          toPubkey: new PublicKey(toWallet),
-          lamports,
-        }),
+      const payer = address(fromWallet);
+      const amount = Math.round(solAmount * 1_000_000_000);
+      if (!Number.isSafeInteger(amount) || amount < 1) throw Error('Enter a valid SOL amount.');
+      const { value: lifetime } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
+      const transfer = getTransferSolInstruction({
+        source: createNoopSigner(payer), destination: address(toWallet), amount: BigInt(amount),
+      });
+      const message = pipe(
+        createTransactionMessage({ version: 'legacy' }),
+        msg => setTransactionMessageFeePayer(payer, msg),
+        msg => setTransactionMessageLifetimeUsingBlockhash(lifetime, msg),
+        msg => appendTransactionMessageInstruction(transfer, msg),
       );
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-      tx.recentBlockhash = blockhash;
-      tx.feePayer = new PublicKey(fromWallet);
-
       setStatus('awaiting_wallet');
-      const phantom = getPhantom();
-      const { signature } = await phantom.signAndSendTransaction(tx);
+      const signature = await sendWithPhantom(payer, getTransactionEncoder().encode(compileTransaction(message)));
       setLastTx(signature);
 
       setStatus('confirming');
 
-      // Poll getSignatureStatuses over HTTP. We intentionally skip
-      // connection.confirmTransaction because our RPC proxy is HTTP-only —
-      // the WebSocket signatureSubscribe would hang until blockhash expiry.
+      // The RPC proxy supports HTTP polling.
       const POLL_INTERVAL_MS = 1_500;
       const MAX_POLLS = 40;
 
       for (let i = 0; i < MAX_POLLS; i++) {
         await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
 
-        const { value: statuses } = await connection.getSignatureStatuses([signature]);
+        const { value: statuses } = await rpc.getSignatureStatuses([signature]).send();
         const sigStatus = statuses?.[0];
 
         if (sigStatus) {
           if (sigStatus.err) {
             throw new Error(
-              `Transaction failed on-chain: ${JSON.stringify(sigStatus.err)}. ` +
+              `Transaction failed on-chain: ${JSON.stringify(sigStatus.err, (_, v) => typeof v === 'bigint' ? v.toString() : v)}. ` +
               `Check signature ${signature} on Solana Explorer.`
             );
           }
@@ -236,8 +233,8 @@ export function useSolanaDeposit() {
           }
         }
 
-        const currentBlockHeight = await connection.getBlockHeight('confirmed');
-        if (currentBlockHeight > lastValidBlockHeight) {
+        const currentBlockHeight = await rpc.getBlockHeight({ commitment: 'confirmed' }).send();
+        if (currentBlockHeight > lifetime.lastValidBlockHeight) {
           throw new Error(
             'Transaction was not confirmed and the blockhash has expired. ' +
             `Check signature ${signature} on Solana Explorer.`

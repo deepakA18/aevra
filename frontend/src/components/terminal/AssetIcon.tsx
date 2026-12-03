@@ -1,29 +1,8 @@
-const glyphs: Record<string, string> = {
-  BTC: "₿",
-  ETH: "Ξ",
-  HYPE: "H",
-  ZEC: "ⓩ",
-  GOLD: "Au",
-  SILVER: "Ag",
-  ANT: "A",
-  SPCX: "X",
-  NVDA: "N",
-};
+import { assets } from "./model";
+
 export function AssetIcon({ symbol }: { symbol: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={"asset-icon asset-" + symbol.toLowerCase()}
-    >
-      {symbol === "SOL" ? (
-        <span className="sol-bars">
-          <i />
-          <i />
-          <i />
-        </span>
-      ) : (
-        (glyphs[symbol] ?? symbol[0])
-      )}
-    </span>
-  );
+  if (!assets.includes(symbol)) {
+    return <span className="asset-icon" aria-hidden="true">{symbol[0]}</span>;
+  }
+  return <img className="asset-icon" data-symbol={symbol} src={`/markets/${symbol}.svg`} alt="" />;
 }

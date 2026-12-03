@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BriefcaseBusiness, ArrowUpRight } from "lucide-react";
+import { BriefcaseBusiness } from "lucide-react";
 import { Modal } from "./Modal";
 import {
   fmt,
@@ -54,7 +54,7 @@ export function History({
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Receipt ↗
+                    Receipt
                   </a>
                 </span>
               </li>
@@ -207,7 +207,7 @@ export function Portfolio({
             .map((f) => (
               <p key={f.signature}>
                 Finalized {f.action} ·{" "}
-                <a href={explorer(f.signature)}>Receipt ↗</a>
+                <a href={explorer(f.signature)}>Receipt</a>
               </p>
             ))}
           <button
@@ -218,7 +218,7 @@ export function Portfolio({
               close(pos);
             }}
           >
-            Close · minimum {fmt(floorNet(pos))} <ArrowUpRight size={15} />
+            Close · minimum {fmt(floorNet(pos))}
           </button>
         </Modal>
       )}

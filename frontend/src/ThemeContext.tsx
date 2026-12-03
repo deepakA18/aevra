@@ -42,7 +42,7 @@ interface ThemeStore {
 export const useThemeStore = create<ThemeStore>()(
   persist(
     (set) => ({
-      mode: 'light',
+      mode: /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio))?\/?$/.test(location.pathname) ? 'dark' : 'light',
       toggle: () => set((s) => ({ mode: s.mode === 'light' ? 'dark' : 'light' })),
     }),
     { name: 'app-theme' },
