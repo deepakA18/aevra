@@ -708,6 +708,14 @@
 .aevra-terminal .loss {
   color: var(--desk-loss);
 }
+.aevra-terminal .position-pnl {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-inline: -5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .aevra-terminal .desk-modal {
   margin: auto;
   color: var(--desk-ink);
@@ -734,7 +742,7 @@
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
-.aevra-terminal [data-slot="dialog-viewport"]:has(.wallet-popup, .funds-form) {
+.aevra-terminal [data-slot="dialog-viewport"]:has(.wallet-popup) {
   grid-template-rows: minmax(0, 1fr);
   align-items: center;
 }
@@ -1703,7 +1711,7 @@
   .aevra-terminal .head-tools {
     gap: 3px;
   }
-  .aevra-terminal .head-tools :is(.funds-trigger, .wallet-trigger) {
+  .aevra-terminal .head-tools .wallet-trigger {
     padding-inline: 8px;
   }
 }
@@ -1793,87 +1801,3 @@
   .aevra-terminal .mast-balance { flex-basis: 100%; order: 1; display: block; font-size: 12px; }
   .aevra-terminal .mast-balance small { margin-inline-end: 6px; }
 }
-
-.aevra-terminal [data-slot="dialog-backdrop"]:has(+ [data-slot="dialog-viewport"] .funds-form) {
-  background: color-mix(in srgb, var(--desk-panel) 45%, transparent);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
-}
-.aevra-terminal .desk-modal:has(.funds-form) {
-  --glass-edge: color-mix(in srgb, var(--desk-ink) 15%, transparent);
-  --glass-field: color-mix(in srgb, var(--desk-inset) 48%, transparent);
-  grid-row: 1;
-  width: min(500px, 100%);
-  max-height: calc(100dvh - 32px);
-  padding: clamp(20px, 3vw, 32px);
-  border: 1px solid var(--glass-edge);
-  border-radius: 22px;
-  background:
-    radial-gradient(ellipse at 96% 112%, rgb(56 152 178 / 23%), transparent 47%),
-    radial-gradient(ellipse at 0 20%, rgb(67 134 127 / 12%), transparent 52%),
-    linear-gradient(145deg, color-mix(in srgb, var(--desk-panel) 89%, #557487), var(--desk-panel));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 20px 64px -24px rgb(0 0 0 / 48%);
-}
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .aevra-terminal .desk-modal:has(.funds-form) {
-    background-color: color-mix(in srgb, var(--desk-panel) 74%, transparent);
-    background-image:
-      radial-gradient(ellipse at 96% 112%, rgb(56 152 178 / 28%), transparent 48%),
-      linear-gradient(135deg, rgb(70 135 128 / 13%), transparent 47%, rgb(130 105 138 / 10%));
-    -webkit-backdrop-filter: blur(24px) saturate(125%);
-    backdrop-filter: blur(24px) saturate(125%);
-  }
-}
-.aevra-terminal .desk-modal:has(.funds-form) button[aria-label="Close dialog"] {
-  inset: 14px 14px auto auto;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--glass-edge);
-  border-radius: 50%;
-  background: var(--glass-field);
-}
-
-.aevra-terminal .funds-form { display: grid; gap: 18px; margin-top: 10px; min-width: 0; }
-.aevra-terminal .funds-card, .aevra-terminal .funds-fields, .aevra-terminal .funds-source {
-  display: grid;
-  gap: 9px;
-  min-width: 0;
-}
-.aevra-terminal .funds-card { background: var(--glass-field); border: 1px solid var(--glass-edge); border-radius: 13px; padding: 14px 16px; }
-.aevra-terminal .funds-form strong { font-weight: 550; }
-.aevra-terminal .funds-line, .aevra-terminal .funds-entry, .aevra-terminal .funds-links,
-.aevra-terminal .funds-actions, .aevra-terminal .funds-token, .aevra-terminal .funds-balance {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.aevra-terminal .funds-line, .aevra-terminal .funds-links { justify-content: space-between; flex-wrap: wrap; }
-.aevra-terminal .funds-meta, .aevra-terminal .funds-details { font-size: 12px; color: var(--desk-muted); }
-.aevra-terminal .funds-meta strong, .aevra-terminal .funds-details code { color: var(--desk-ink); }
-.aevra-terminal .funds-actions button { min-height: 28px; padding: 4px 7px; border-radius: 6px; }
-.aevra-terminal .funds-balance { font-size: 18px; }
-.aevra-terminal .funds-entry, .aevra-terminal .funds-fields > input {
-  padding: 8px;
-  min-width: 0;
-  border: 1px solid var(--glass-edge);
-  border-radius: 11px;
-  background: var(--glass-field);
-}
-.aevra-terminal .funds-fields > input { width: 100%; padding: 12px; }
-.aevra-terminal .funds-entry:focus-within { outline: 2px solid var(--desk-muted); outline-offset: 1px; }
-.aevra-terminal .funds-entry input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px;
-  font-size: clamp(22px, 4vw, 30px);
-  text-align: right;
-  border: 0;
-  background: transparent;
-}
-.aevra-terminal .funds-entry input:focus { outline: none; }
-.aevra-terminal .funds-token { background: color-mix(in srgb, var(--desk-ink) 8%, transparent); border-radius: 8px; padding: 5px 9px; font-weight: 550; }
-.aevra-terminal .funds-details { display: grid; gap: 5px; }
-.aevra-terminal .funds-form code { overflow-wrap: anywhere; font-size: 13px; }
-.aevra-terminal .funds-links button { font-size: 12px; color: var(--desk-muted); }
-.aevra-terminal .funds-form > .primary { width: 100%; min-height: 42px; border-radius: 8px; }

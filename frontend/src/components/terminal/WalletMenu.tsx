@@ -3,8 +3,8 @@ import { Check, ChevronDown, Copy, LogOut, Wallet } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 
-export function WalletMenu({ address, view, withdraw, disconnect, busy }: {
-  address: string; view: () => void; withdraw: () => void; disconnect: () => Promise<void>; busy: boolean;
+export function WalletMenu({ address, view, disconnect, busy }: {
+  address: string; view: () => void; disconnect: () => Promise<void>; busy: boolean;
 }) {
   const shortAddress = address.slice(0, 5) + "…" + address.slice(-4);
   const [message, setMessage] = useState("");
@@ -41,7 +41,6 @@ export function WalletMenu({ address, view, withdraw, disconnect, busy }: {
           {message === "Address copied" ? <Check /> : <Copy />}
         </MenuItem>
         <MenuSeparator />
-        <MenuItem onClick={withdraw}>Withdraw</MenuItem>
         <MenuItem onClick={view}>View wallet <Wallet /></MenuItem>
         <MenuItem closeOnClick={false} disabled={busy || disconnecting} onClick={signOut}>
           {disconnecting ? "Disconnecting…" : "Disconnect"} <LogOut />

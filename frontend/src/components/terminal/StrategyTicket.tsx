@@ -1,9 +1,8 @@
 import { LoadingStatus } from "@/components/ui/spinner";
-import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { needsQuote } from "./useQuoteRefresh";
-import { Modal } from "./Modal";
+import type { ReviewLine } from "./OrderReview";
 import { availableBalance, currency, floorNet, orderSettlement, valid, type Account, type Row } from "./model";
 
 export type DraftLeg = { series: string; name: string; quantity: number; side: "buy" | "close"; position?: string };
@@ -16,7 +15,7 @@ export type StrategyOrder = {
   max_unit_premium?: number;
 };
 
-export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocked, update, remove, clear, wallet, submit }: {
+export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocked, update, remove, clear, wallet, review }: {
   quoteStatus: string;
   legs: DraftLeg[];
   rows: Row[];
@@ -27,9 +26,8 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
   remove: (series: string) => void;
   clear: () => void;
   wallet: () => void;
-  submit: (order: StrategyOrder[]) => void;
+  review: (lines: ReviewLine[]) => void;
 }) {
-  const [review, setReview] = useState<{ owner: string; fingerprint: string } | null>(null);
   const now = Math.floor(Date.now() / 1000);
   const items = legs.map(leg => {
     const row = rows.find(r => r.address === leg.series);
@@ -71,9 +69,6 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
   const affordable = account && [...totals.values()].every(t => Number.isSafeInteger(t.amount) && t.amount <= availableBalance(account, t.row));
   const tooLarge = legs.length > 8 || legs.filter(leg => leg.side === "buy").length > 2;
   const allowed = !tooLarge && priced && affordable && !blocked;
-  const orders = items.map(i => i.order);
-  const fingerprint = JSON.stringify(items.map(i => [i.order, i.amount]));
-  const same = review?.owner === owner && review?.fingerprint === fingerprint;
   const summary = [...totals.values()].map(t => <div key={currency(t.row)}>
     <dt>{t.amount < 0 ? "Minimum credit" : "Maximum debit"}</dt>
     <dd>{orderSettlement(Math.abs(t.amount), t.row)}</dd>
@@ -105,18 +100,7 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
     {owner && priced && account && !affordable && <p className="note">Insufficient balance for this strategy.</p>}
     <Button className="primary" disabled={blocked || (!!owner && !allowed)} onClick={() => {
       if (!owner) wallet();
-      else if (allowed) setReview({ owner, fingerprint });
+      else if (allowed) review(items.map(i => ({ row: i.row!, order: i.order })));
     }}>{owner ? (legs.length === 1 ? "Review order" : "Review strategy") : "Connect wallet"}</Button>
-    {review && <Modal title={legs.length === 1 ? "Review order" : "Review strategy"} close={() => setReview(null)}>
-      <dl className="ledger">{items.map(i => <div key={i.leg.series}>
-        <dt>{i.leg.side === "close" ? "Close" : "Buy"} {i.leg.name} × {i.quantity}</dt>
-        <dd>{orderSettlement(Math.abs(i.amount), i.row)}</dd>
-      </div>)}{summary}</dl>
-      <p className="note">{legs.length > 1 && "All legs settle together. "}Totals exclude network fees and account rent.
-        {legs.some(l => l.side === "close") && " Close proceeds include a 1% tolerance."}</p>
-      {!same && <p className="note">Terms changed. Review the updated strategy again.</p>}
-      <Button className="primary" disabled={!allowed || !same}
-        onClick={() => { setReview(null); submit(orders); }}>{legs.length === 1 ? "Confirm order" : `Execute ${legs.length} legs`}</Button>
-    </Modal>}
   </div>;
 }

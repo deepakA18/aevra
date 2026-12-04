@@ -107,8 +107,14 @@ const keyPath = path.resolve(
     await nav("Portfolio");
 
     let dropped = false;
+    let limited = false;
     if (process.env.CHECK_LOST_REPLY === "1") {
       await page.route("https://api.devnet.solana.com/**", async (route) => {
+        if (dropped && !limited && route.request().postDataJSON()?.method === "getSignatureStatuses") {
+          limited = true;
+          await route.fulfill({ status: 429, body: "" });
+          return;
+        }
         if (
           !dropped &&
           route.request().postDataJSON()?.method === "sendTransaction"
@@ -146,22 +152,14 @@ const keyPath = path.resolve(
       await page
         .getByRole("button", { name: "Review order", exact: true })
         .click();
-      await page.getByRole("button", { name: /^Buy put for/ }).click();
-      if (process.env.CHECK_LOST_REPLY === "1") {
-        await page
-          .getByRole("button", { name: "Check pending transaction" })
-          .waitFor();
-        await page.waitForFunction(() =>
-          document
-            .querySelector('[role="status"]')
-            ?.textContent?.match(/error|fetch/i),
-        );
-        assert(dropped, await page.getByRole("status").textContent());
+      const rateLimit = process.env.CHECK_LOST_REPLY === "1" ? page.waitForResponse(response =>
+        response.status() === 429 && response.request().postDataJSON()?.method === "getSignatureStatuses") : null;
+      await page.getByRole("button", { name: "Confirm order", exact: true }).click();
+      if (rateLimit) {
+        await rateLimit;
+        assert(dropped && limited);
         await page.reload();
         await connect();
-        await page
-          .getByRole("button", { name: "Check pending transaction" })
-          .click();
       }
       await page
         .getByText("Finalized on devnet.", { exact: false })

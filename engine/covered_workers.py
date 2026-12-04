@@ -5,7 +5,9 @@ import asyncio
 import logging
 import os
 import time
+from pathlib import Path
 
+from dotenv import load_dotenv
 from solana.rpc.types import TxOpts
 from solders.pubkey import Pubkey
 from solders.transaction import Transaction
@@ -178,7 +180,11 @@ async def periodic(label, interval, job):
 
 
 async def run(role):
-    init_engine(os.environ["DATABASE_URL"], schema="public")
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise SystemExit("Set DATABASE_URL in the project .env or your shell before starting the worker.")
+    init_engine(database_url, schema="public")
     try:
         await start(role)
     finally:

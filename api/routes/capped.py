@@ -317,6 +317,7 @@ class TradeLeg(BaseModel):
     position: str | None = None
     minimum_net: int = Field(default=0, ge=0, le=MAX_SAFE)
     max_unit_premium: int | None = Field(default=None, gt=0, le=MAX_SAFE)
+    lock_premium: bool = False
 
 
 class Ticket(TradeLeg):
@@ -352,6 +353,7 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
 
     prop_pools = getattr(m, "config", {}).get("prop_pools", {})
     opens, closes, signers, positions = [], [], [], []
+    deadlines, unit_premiums = [], {}
     wrap_required = 0
     sol_close_minimum = 0
     close_mints = set()
@@ -363,6 +365,9 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
         if not s:
             raise HTTPException(404, "Unknown series")
         key = public_key(s.address)
+        deadline = now + 30
+        if not s.touched:
+            deadline = min(deadline, s.observed + 60)
         if leg.position:
             pk = public_key(leg.position)
             account = m.rpc.get_account_info(pk).value
@@ -392,10 +397,15 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
             atomic_rfq = rfq_maker and pool and os.getenv("AEVRA_ATOMIC_RFQ") == "1"
             if rfq_maker and pool:
                 ask, size, expiry = covered.rfq_terms(pool, s)
-                if leg.max_unit_premium is None or ask > leg.max_unit_premium:
-                    raise HTTPException(409, "Premium changed. Review the updated ask.")
                 if leg.quantity > size:
                     raise HTTPException(409, "Fresh mark or maker inventory unavailable for this size.")
+                if leg.max_unit_premium is None or ask > leg.max_unit_premium:
+                    raise HTTPException(409, "Premium changed. Review the updated ask.")
+                if leg.lock_premium:
+                    if leg.max_unit_premium > s.maximum:
+                        raise HTTPException(422, "Premium exceeds the contract maximum")
+                    ask = leg.max_unit_premium
+                expiry = min(expiry, deadline)
                 if rfq_maker not in signers:
                     signers.append(rfq_maker)
                 if not atomic_rfq:
@@ -407,6 +417,9 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
                 or leg.quantity > capacity(s)
             ):
                 raise HTTPException(409, "Quote expired or insufficient maker capacity")
+            if not (rfq_maker and pool):
+                deadline = min(deadline, s.expiry)
+            unit_premiums[s.address] = ask
             pair = Keypair()
             pk = pair.pubkey()
             signers.append(pair)
@@ -427,6 +440,7 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
                 call_client = c
                 wrap_required += leg.quantity * ask
         positions.append(str(pk))
+        deadlines.append(deadline)
 
     funding = []
     if call_client:
@@ -439,7 +453,7 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
         signers=signers,
         simulate=len(legs) > 1 or bool(covered_side(m, legs[0].series)),
     )
-    return packet, positions
+    return {**packet, "quote_expires_at": min(deadlines), "unit_premiums": unit_premiums}, positions
 
 
 def prepare_order(wallet, legs):

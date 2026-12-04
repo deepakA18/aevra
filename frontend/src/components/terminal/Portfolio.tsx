@@ -1,5 +1,5 @@
 import { LoadingStatus } from "@/components/ui/spinner";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BriefcaseBusiness } from "lucide-react";
 import { Modal } from "./Modal";
 import {
@@ -15,6 +15,27 @@ import {
   type Pos,
   type Fill,
 } from "./model";
+
+function PositionPnl({ position }: { position: Pos }) {
+  const value = position.net - position.premium;
+  const text = settlement(value, position);
+  const previous = useRef({ value, text });
+  const node = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { value, text };
+    if (last.text === text || last.value === value || !node.current ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const color = value > last.value ? "var(--desk-gain)" : "var(--desk-loss)";
+    const flash = node.current.animate([
+      { backgroundColor: `color-mix(in srgb, ${color} 30%, transparent)` },
+      { backgroundColor: "transparent" },
+    ], { duration: 650, easing: "ease-out" });
+    return () => flash.cancel();
+  }, [value, text]);
+  return <span ref={node} className={`position-pnl ${value > 0 ? "gain" : value < 0 ? "loss" : ""}`}>{text}</span>;
+}
+
 export function History({
   fills,
   chain,
@@ -46,6 +67,7 @@ export function History({
         <ul className="activity-list">
           {fills.slice(0, 20).map((f) => {
             const s = chain?.series.find((r) => r.address === f.series);
+            const collateral = f.settlement_token || f.inverse !== undefined ? f : s;
             return (
               <li key={f.signature + f.position}>
                 <span>
@@ -54,7 +76,12 @@ export function History({
                   <small>Slot {f.slot}</small>
                 </span>
                 <span>
-                  {settlement(f.cash_change, f.settlement_token || f.inverse !== undefined ? f : s)}{" "}
+                  {settlement(f.cash_change, collateral)}{" "}
+                  {f.action === "close" && f.realized_pnl != null && (
+                    <small className={f.realized_pnl > 0 ? "gain" : f.realized_pnl < 0 ? "loss" : ""}>
+                      Realized P&amp;L {settlement(f.realized_pnl, collateral)}
+                    </small>
+                  )}
                   <a
                     href={explorer(f.signature)}
                     target="_blank"
@@ -134,7 +161,7 @@ export function Portfolio({
                     "Position",
                     "Size",
                     "Net value",
-                    "PnL after funding",
+                    "Unrealized P&L after funding",
                     "Accrued funding",
                     ...(!compact ? ["Funding paid"] : []),
                     "Action",
@@ -145,8 +172,7 @@ export function Portfolio({
               </thead>
               <tbody>
                 {account.positions.map((p) => {
-                  const s = chain?.series.find((r) => r.address === p.series),
-                    pnl = p.net - p.premium;
+                  const s = chain?.series.find((r) => r.address === p.series);
                   return (
                     <tr key={p.address}>
                       <td>
@@ -161,9 +187,7 @@ export function Portfolio({
                         {settlement(p.net, p)}
                         {!p.closeable && <small> (last mark)</small>}
                       </td>
-                      <td className={pnl > 0 ? "gain" : pnl < 0 ? "loss" : ""}>
-                        {settlement(pnl, p)}
-                      </td>
+                      <td><PositionPnl position={p} /></td>
                       <td>{settlement(p.funding, p)}</td>
                       {!compact && (
                         <td title="Funding is collected at close">0</td>

@@ -48,19 +48,17 @@ export function useDeskNavigation(connected: boolean, walletReady: boolean) {
 export default function App({
   screen,
   connected,
-  tradingBalance,
+  walletBalance,
   navigate,
   wallet,
-  openFunds,
   ticker,
   children,
 }: {
   screen: Screen;
   connected: boolean;
-  tradingBalance: string;
+  walletBalance: string;
   navigate: (s: Screen) => void;
   wallet: ReactNode;
-  openFunds: (mode: "deposit" | "withdraw") => void;
   ticker: ReactNode;
   children: ReactNode;
 }) {
@@ -119,11 +117,7 @@ export default function App({
               aria-label={themeLabel} title={themeLabel} onClick={toggle}>
               {mode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
             </Button>
-            {connected && <>
-              <span className="mast-balance"><small>Trading balance</small>{tradingBalance}</span>
-              <Button className="funds-trigger" aria-haspopup="dialog" onClick={() => openFunds("deposit")}>Deposit</Button>
-              <Button className="funds-trigger" variant="outline" aria-haspopup="dialog" onClick={() => openFunds("withdraw")}>Withdraw</Button>
-            </>}
+            {connected && <span className="mast-balance"><small>Wallet balance</small>{walletBalance}</span>}
             {wallet}
           </div>
         </div>

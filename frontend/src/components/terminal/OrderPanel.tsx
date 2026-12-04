@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
-import { Modal } from "./Modal";
+import type { ReviewLine } from "./OrderReview";
 import { availableBalance, currency, fmt, title, valid, orderSettlement, isCall, type Row, type Account } from "./model";
 
 type Props = {
@@ -18,9 +18,8 @@ type Props = {
   owner?: string;
   account: Account | null;
   manage: () => void;
-  deposit: () => void;
   blocked: boolean;
-  buy: () => void;
+  review: (lines: ReviewLine[]) => void;
   wallet: () => void;
 };
 
@@ -42,18 +41,10 @@ export function OrderPanel({
   owner,
   account,
   manage,
-  deposit,
   blocked,
-  buy,
+  review,
   wallet,
 }: Props) {
-  const [review, setReview] = useState<{
-    address: string;
-    revision: number;
-    qty: number;
-    ask: number;
-    owner: string;
-  } | null>(null);
   const strikeHint = useId();
   const [editingStrike, setEditingStrike] = useState(false);
   const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
@@ -69,13 +60,7 @@ export function OrderPanel({
     sum + (p.series === row.address ? p.quantity : 0), 0);
   const insufficient = cash !== undefined && wholeSize && qty * ask > cash;
   const allowed = fresh && sizeOK && qty <= maxSize && cash !== undefined && !blocked;
-  const needsDeposit = fresh && sizeOK && insufficient;
-  const same =
-    review?.address === row.address &&
-    review.revision === row.revision &&
-    review.ask === ask &&
-    review.qty === qty &&
-    review.owner === owner;
+  const needsFunds = fresh && sizeOK && insufficient;
   return (
     <div className="ticket">
       <div className="ticket-contract">
@@ -176,44 +161,18 @@ export function OrderPanel({
       ) : owner && !account ? (
         <p className="note">Waiting for your wallet balance.</p>
       ) : null}
-      <Button className="primary" disabled={!!owner && (blocked || (!allowed && !needsDeposit))}
+      <Button className="primary" disabled={!!owner && (blocked || (!allowed && !needsFunds))}
         onClick={() => {
           if (!owner) wallet();
-          else if (needsDeposit && row.inverse && currency(row) !== "SOL") window.location.assign(deskPath("Faucet"));
-          else if (needsDeposit && row.inverse) window.open("https://faucet.solana.com/", "_blank", "noopener,noreferrer");
-          else if (needsDeposit) deposit();
-          else if (allowed) setReview({ address: row.address, revision: row.revision, qty, ask, owner });
+          else if (needsFunds && currency(row) === "SOL") window.open("https://faucet.solana.com/", "_blank", "noopener,noreferrer");
+          else if (needsFunds) window.location.assign(deskPath("Faucet"));
+          else if (allowed) review([{ row, order: {
+            series: row.address, revision: row.revision, quantity: qty, minimum_net: 0,
+            max_unit_premium: row.rfq ? ask : undefined,
+          } }]);
         }}>
-        {!owner ? "Connect wallet" : needsDeposit ? (row.inverse ? "Get devnet " + currency(row) : "Deposit USDA") : "Review order"}
+        {!owner ? "Connect wallet" : needsFunds ? "Get devnet " + currency(row) : "Review order"}
       </Button>
-      {review && (
-        <Modal title="Review order" close={() => setReview(null)}>
-          <p className="instrument">{title(row, 2)}</p>
-          <p>
-            {review.qty} contract{review.qty === 1 ? "" : "s"} for a total premium of {orderSettlement(review.ask * review.qty, row)}
-          </p>
-          <p className="note">
-            Funding varies with the mark and is collected on close. Your wallet
-            also supplies devnet SOL for network fees and account rent.
-          </p>
-          {row.inverse && currency(row) === "SOL" && <p className="note">Your wallet wraps the SOL needed for the premium. Settlement returns wrapped SOL.</p>}
-          {!same && (
-            <p>
-              Quote updated. Return to the ticket to review the latest terms.
-            </p>
-          )}
-          <Button
-            className="primary"
-            disabled={!same || !allowed}
-            onClick={() => {
-              setReview(null);
-              buy();
-            }}
-          >
-            Buy {isCall(row) ? "call" : "put"} for {orderSettlement(review.ask * review.qty, row)}
-          </Button>
-        </Modal>
-      )}
     </div>
   );
 }

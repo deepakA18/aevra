@@ -81,7 +81,7 @@ Privy's browser SDK uses the public App ID during wallet login. Restrict the pro
 
 ### USDA faucet
 
-Open `/app/devnet/faucet` or choose **Deposit → Open faucet**. Get fee SOL from the [Solana faucet](https://faucet.solana.com/), connect a wallet and mint 1,000 mock USDA. USDA is Aevra’s existing six-decimal devnet collateral mint listed in the manifest. The wallet’s associated token account is also its available trading balance.
+Open `/app/devnet/faucet` or choose **Faucet** in the trading desk navigation. Get fee SOL from the [Solana faucet](https://faucet.solana.com/), connect a wallet and mint 1,000 mock USDA. USDA is Aevra’s existing six-decimal devnet collateral mint listed in the manifest. The wallet’s associated token account is also its available trading balance.
 
 The wallet pays transaction fees and first-claim rent for its token account and an eight-byte program-owned receipt. Instruction 8 checks the signing wallet, its canonical receipt and token account, and the Solana clock. The mint and next eligible timestamp update atomically. Another claim becomes valid 86,400 seconds later. The limit applies independently to each wallet.
 
@@ -95,7 +95,7 @@ python -m engine.capped_maker enable-faucet --payer ~/.config/solana/id.json
 
 Activation sets the existing mint authority to a classic SPL Token 1-of-2 multisig containing the original maker and the program’s faucet PDA. The maker retains its operator issuance and authority rotation capability. The API prepares and simulates unsigned claims without holding either signer’s key. The frontend and API must both include the faucet routes.
 
-Confirm a fresh quote, sign the buy, reload, close and check the portfolio receipt. For pending submissions the browser records the signed bytes before broadcast and retries the same transaction. The operator indexer reconciles finalized fills in PostgreSQL. The paper desk remains accessible at `/app/paper`.
+Confirm a fresh quote, sign the buy, reload, close and check the portfolio receipt. Before broadcast, the browser saves the signature and last valid block height for that wallet. It checks confirmation automatically, backs off when the RPC is busy, and resumes tracking after a reload and reconnect. The operator indexer reconciles finalized fills in PostgreSQL. The paper desk remains accessible at `/app/paper`.
 
 ## Terminal verification
 

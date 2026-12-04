@@ -187,7 +187,8 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
         assert row["rfq"] and row["capacity"] >= 1
         legs.append(
             capped.TradeLeg(
-                series=s.address, revision=row["revision"], max_unit_premium=row["native_ask"]
+                series=s.address, revision=row["revision"], max_unit_premium=row["native_ask"],
+                lock_premium=True,
             )
         )
 
@@ -214,6 +215,8 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
 
     def prepare():
         packet = capped.prepare_strategy(capped.StrategyTicket(wallet=str(buyer), legs=legs))
+        assert packet["unit_premiums"] == {leg.series: leg.max_unit_premium for leg in legs}
+        assert packet["quote_expires_at"] == 1030
         positions = packet["positions"]
         tx = Transaction.from_bytes(base64.b64decode(packet["transaction"]))
         assert tx.verify_with_results() == [False] + [True] * (len(tx.signatures) - 1)
@@ -282,7 +285,20 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
     ]
     competing, second = prepare()
     assert view().state.live == 0
+    # A new observation changes the live ask after review. Submit the original bytes.
+    market.time(1001)
+    observation = Transaction.new_signed_with_payer(
+        [client.observe(Pubkey.from_string(address), feed, 100 * USDC, 6_020_000, 1001)
+         for address in series],
+        payer, [market.payer, market.publisher], vm.latest_blockhash(),
+    )
+    assert not isinstance(vm.send_transaction(observation), FailedTransactionMetadata)
+    updated = view()
+    assert all(capped.covered.rfq_terms(updated, updated.series[leg.series])[0] > leg.max_unit_premium
+               for leg in legs)
+    cash = market.tokens(market.wallet(market.buyer))
     assert not isinstance(vm.send_transaction(winning), FailedTransactionMetadata)
+    assert cash - market.tokens(market.wallet(market.buyer)) == sum(l.max_unit_premium for l in legs)
     assert isinstance(vm.send_transaction(competing), FailedTransactionMetadata) == (not atomic)
     assert all(vm.get_account(k) for k in opened)
     assert all((vm.get_account(k) is not None) == atomic for k in second)
@@ -299,7 +315,7 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
         tx.partial_sign([market.buyer], tx.message.recent_blockhash)
         assert not isinstance(vm.send_transaction(tx), FailedTransactionMetadata)
     assert view().state.live == 0
-    market.time(1061)
+    market.time(1062)
     with pytest.raises(HTTPException, match="Fresh mark"):
         prepare()
 

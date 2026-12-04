@@ -24,12 +24,12 @@ export function useDevnetWallets() {
   return wallets;
 }
 
-export async function connectDevnetWallet(wallet: Wallet, exclude?: string): Promise<DeskSigner> {
+export async function connectDevnetWallet(wallet: Wallet): Promise<DeskSigner> {
   const features = wallet.features as StandardConnectFeature & SolanaSignTransactionFeature;
   const { accounts } = await features["standard:connect"].connect();
-  const account = accounts.find(a => a.address !== exclude && a.chains.includes("solana:devnet") &&
+  const account = accounts.find(a => a.chains.includes("solana:devnet") &&
     a.features.includes("solana:signTransaction"));
-  if (!account) throw Error(exclude ? "Choose a funding wallet different from your trading wallet." : "Select a devnet-compatible wallet account.");
+  if (!account) throw Error("Select a devnet-compatible wallet account.");
   return {
     address: account.address,
     sign: async transaction => (await features["solana:signTransaction"].signTransaction({

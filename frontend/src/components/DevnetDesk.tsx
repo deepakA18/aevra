@@ -9,10 +9,8 @@ import { getWallets } from "@wallet-standard/app";
 import type { Wallet } from "@wallet-standard/base";
 import type { StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 import { connectDevnetWallet, useDevnetWallets, type DeskSigner as Signer } from "../lib/devnetWallets";
-import { prepareUsdaTransfer, type UsdaTransfer } from "../lib/usdaTransfer";
-import { WalletFunds } from "./terminal/WalletFunds";
 import {
-  type Base64EncodedWireTransaction, type Signature, isSolanaError,
+  type Signature, isSolanaError,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
 } from "@solana/kit";
 import { devnetRpc as rpc } from "../lib/devnetRpc";
@@ -35,11 +33,11 @@ import {
   type Chain,
   fmt,
   explorer,
-  valid,
 } from "./terminal/model";
 import { needsQuote, useQuoteRefresh } from "./terminal/useQuoteRefresh";
 import { OrderPanel } from "./terminal/OrderPanel";
-import { StrategyTicket, type DraftLeg, type StrategyOrder } from "./terminal/StrategyTicket";
+import { StrategyTicket, type DraftLeg } from "./terminal/StrategyTicket";
+import { OrderReview, type LockedQuote, type OrderReviewState, type ReviewLine } from "./terminal/OrderReview";
 import { OptionChainPanel } from "./terminal/OptionChainPanel";
 import { MarketTicker } from "./terminal/MarketTicker";
 import { MarketPicker } from "./terminal/MarketPicker";
@@ -55,7 +53,7 @@ import { Faucet } from "./terminal/Faucet";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
 
-type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number; claim?: boolean; strategy?: boolean };
+type Pending = { signature: Signature; height: number; claim?: boolean; strategy?: boolean };
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const api = "/api/devnet";
 
@@ -141,8 +139,7 @@ function Desk({
   const [fills, setFills] = useState<Fill[] | null>(null),
     [historyError, setHistoryError] = useState("");
   const [selection, setSelection] = useState<{ address: string; strikeText?: string }>({ address: "" }),
-    [quantity, setQty] = useState(1),
-    [msg, setMsg] = useState("");
+    [quantity, setQty] = useState(1);
   const [busy, setBusy] = useState(false),
     busyRef = useRef(false);
   const owner = signer?.address;
@@ -150,7 +147,10 @@ function Desk({
   ownerRef.current = owner;
   const [feedError, setFeedError] = useState("");
   const storage = "aevra:devnet:pending:" + owner;
-  const [pending, setPending] = useState(false);
+  const [receipt, setReceipt] = useState<{ key: string; tx: Pending } | null>(null);
+  const pendingTx = receipt?.key === storage ? receipt.tx : null;
+  const pending = !!pendingTx;
+  const [review, setReview] = useState<OrderReviewState | null>(null);
   const [strategy, setStrategy] = useState<DraftLeg[]>([]);
   const marketRequest = useRef<Promise<void> | null>(null);
   const reloadChain = useCallback(() => {
@@ -193,11 +193,20 @@ function Desk({
   }, [owner]);
   useEffect(() => {
     setAccount(null);
+    setReview(null);
     setStrategy(draft => draft.map(leg => leg.position ? { ...leg, position: undefined } : leg));
     setFills(null);
-    setMsg("");
     setHistoryError("");
-    setPending(!!localStorage.getItem(storage));
+    function syncReceipt() {
+      const raw = localStorage.getItem(storage);
+      setReceipt(raw ? { key: storage, tx: JSON.parse(raw) as Pending } : null);
+    }
+    syncReceipt();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === storage || event.key === null) syncReceipt();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [storage]);
   useEffect(() => {
     let stop = false;
@@ -206,7 +215,7 @@ function Desk({
       try {
         await Promise.all([refresh(), history()]);
       } catch (e) {
-        if (!stop) setMsg(String(e));
+        if (!stop) setFeedError(String(e));
       }
       if (!stop) timer = setTimeout(poll, 6000);
     }
@@ -232,18 +241,13 @@ function Desk({
     rows.find((s) => s.address === selection.address) ??
     initialCall ?? rows.find(isCall) ??
     rows[0];
-  const [modal, setModal] = useState<"wallet" | "deposit" | "withdraw" | "sheet" | null>(
+  const [modal, setModal] = useState<"wallet" | "sheet" | null>(
     null,
   );
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   useEffect(() => {
     setModal(null);
   }, [owner]);
-  function openFunds(mode: "deposit" | "withdraw") {
-    if (!owner) return;
-    if (!pending && !busy) setMsg("");
-    setModal(mode);
-  }
   const [copyMsg, setCopyMsg] = useState("");
   useEffect(() => {
     setCopyMsg("");
@@ -284,7 +288,7 @@ function Desk({
     setModal("wallet");
   };
   const currentAccount = account?.wallet === owner ? account : null;
-  const tradingBalance = currentAccount ? fmt(currentAccount.cash) + " USDA" : "—";
+  const walletBalance = currentAccount ? fmt(currentAccount.cash) + " USDA" : "—";
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const watched = screen !== "Trade" ? [] : [
     ...(strikesVisible ? rows : row ? [row] : []),
@@ -303,69 +307,86 @@ function Desk({
       setCopyMsg("Select the address to copy it.");
     }
   }
-  async function reconcile(p: Pending, submitted: () => void, firstSend = false) {
-    const state = (
-      await rpc.getSignatureStatuses([p.signature], {
-        searchTransactionHistory: true,
-      }).send()
-    ).value[0];
-    if (state?.err) {
+  useEffect(() => {
+    if (!pendingTx || !owner) return;
+    const tx = pendingTx;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 2500;
+    let nextHeightCheck = 0;
+    const id = tx.signature;
+    const feedback = { id, description: <a className="underline" href={explorer(id)} target="_blank" rel="noopener noreferrer">View transaction ↗</a> };
+    toast.loading("Confirming transaction…", feedback);
+    let finished = false;
+    function finish(error?: string) {
+      if (signal.aborted || ownerRef.current !== owner) return;
+      const stored = localStorage.getItem(storage);
+      if (stored && (JSON.parse(stored) as Pending).signature !== id) return;
+      finished = true;
       localStorage.removeItem(storage);
-      setPending(false);
-      throw Error("Transaction failed on devnet.");
-    }
-    if (state?.confirmationStatus !== "finalized") {
-      if (!state) {
-        if ((await rpc.getBlockHeight({ commitment: "finalized" }).send()) > BigInt(p.height)) {
-          if (p.claim) {
-            localStorage.removeItem(storage);
-            setPending(false);
-            throw Error("Claim expired. Check faucet availability and try again.");
-          }
-          throw Error(
-            "Signature expired with no confirmed result. Reconcile the receipt before placing another order.",
-          );
-        }
-        try {
-          await rpc.sendTransaction(p.wire, {
-            encoding: "base64",
-            skipPreflight: false,
-            preflightCommitment: "confirmed",
-          }).send();
-        } catch (e) {
-          if (
-            firstSend &&
-            isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)
-          ) {
-            localStorage.removeItem(storage);
-            setPending(false);
-          }
-          throw e;
-        }
+      setReceipt(null);
+      if (error) toast.error(error, feedback);
+      else {
+        if (tx.strategy) setStrategy([]);
+        toast.success(tx.claim ? "Faucet claim finalized." : "Transaction finalized on devnet.", feedback);
       }
-      submitted();
-      for (let i = 0; i < 55; i++) {
-        await new Promise((r) => setTimeout(r, 1200));
-        const status = (
-          await rpc.getSignatureStatuses([p.signature], {
-            searchTransactionHistory: true,
-          }).send()
-        ).value[0];
-        if (status?.err) {
-          localStorage.removeItem(storage);
-          setPending(false);
-          throw Error("Transaction failed on devnet.");
-        }
-        if (status?.confirmationStatus === "finalized") break;
-        if (i === 54)
-          throw Error("Still pending. Check this same transaction again.");
-      }
+      void Promise.all([refresh(), history()]);
     }
-    localStorage.removeItem(storage);
-    setPending(false);
-    if (p.strategy && owner === ownerRef.current) setStrategy([]);
+    async function poll() {
+      try {
+        let status = (await rpc.getSignatureStatuses([id]).send({ abortSignal: signal })).value[0];
+        if (!status && Date.now() >= nextHeightCheck) {
+          const height = await rpc.getBlockHeight({ commitment: "finalized" }).send({ abortSignal: signal });
+          if (height > BigInt(tx.height)) {
+            status = (await rpc.getSignatureStatuses([id], { searchTransactionHistory: true })
+              .send({ abortSignal: signal })).value[0];
+            if (!status) return finish("Transaction expired before confirmation.");
+          }
+          nextHeightCheck = Date.now() + 15000;
+        }
+        if (status?.confirmationStatus === "finalized") {
+          return finish(status.err ? "Transaction failed on devnet." : undefined);
+        }
+        retryDelay = status?.confirmationStatus === "confirmed" ? 5000 : 2500;
+      } catch {
+        // A transport error gives no execution result. Keep tracking the original signature.
+        retryDelay = Math.min(retryDelay * 2, 30000);
+      }
+      if (!signal.aborted) timer = setTimeout(poll, retryDelay);
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      if (!finished) toast.dismiss(id);
+    };
+  }, [owner, storage, pendingTx, refresh, history]);
+  async function reviewOrder(lines: ReviewLine[]) {
+    if (!owner || busyRef.current || pending) return;
+    const draft = { owner, lines };
+    setModal(null);
+    setReview(draft);
+    try {
+      const legs = lines.map(({ order }) => ({ ...order, lock_premium: order.max_unit_premium !== undefined }));
+      const single = legs.length === 1;
+      const quote = await fetchJSON<LockedQuote>(api + (single ? "/prepare" : "/strategy/prepare"), {
+        method: "POST", body: JSON.stringify(single ? { wallet: owner, ...legs[0] } : { wallet: owner, legs }),
+      });
+      if (!Number.isSafeInteger(quote.quote_expires_at) || !quote.transaction ||
+          !Number.isSafeInteger(quote.last_valid_height) ||
+          lines.some(({ row, order }) => !order.position &&
+            quote.unit_premiums?.[order.series] !== (row.native_ask ?? row.ask))) {
+        throw Error("The maker could not lock this quote. Review the current price.");
+      }
+      setReview(current => current === draft ? { ...draft, quote } : current);
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      setReview(current => current === draft ? { ...draft, error } : current);
+      void reloadChain().catch(() => {});
+    }
   }
-  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity" | "strategy" | UsdaTransfer, position?: Pos, liquidity?: WithdrawalOrder, legs?: StrategyOrder[], claimAsset = "USDA") {
+  async function transact(action: "reviewed" | "close" | "claim" | "liquidity", position?: Pos, liquidity?: WithdrawalOrder, quote?: LockedQuote, claimAsset = "USDA") {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -376,17 +397,7 @@ function Desk({
       description: signature ? <a className="underline" href={explorer(signature)} target="_blank" rel="noopener noreferrer">View transaction ↗</a> : undefined,
     });
     function progress(message: string) {
-      setMsg(message);
       toast.loading(message, feedback());
-    }
-    async function confirm(p: Pending, firstSend = false) {
-      signature = p.signature;
-      progress(firstSend ? "Submitting transaction…" : "Checking transaction status…");
-      await reconcile(p, () => progress("Submitted. Waiting for finality…"), firstSend);
-      const message = p.claim ? "Faucet claim finalized." : "Transaction finalized on devnet.";
-      setMsg(message);
-      toast.success(message, feedback());
-      await Promise.all([refresh(), history()]);
     }
     try {
       await navigator.locks.request(
@@ -394,82 +405,68 @@ function Desk({
         { ifAvailable: true },
         async (lock) => {
           if (!lock) throw Error("A transaction is in progress in another tab.");
-          if ((await rpc.getGenesisHash().send()) !== genesis)
-            throw Error("Expected Solana devnet.");
           const stored = localStorage.getItem(storage);
           if (stored) {
-            const p = JSON.parse(stored) as Pending;
-            await confirm(p);
-            return;
-          }
-          if (action === "resume") {
-            setPending(false);
-            setMsg("");
+            setReceipt({ key: storage, tx: JSON.parse(stored) as Pending });
             toast.dismiss(id);
             return;
           }
-          const checkTime = Math.floor(Date.now() / 1000);
-          const opening = action === "buy" && row ? [row] : action === "strategy"
-            ? chain?.series.filter(s => legs?.some(leg => !leg.position && leg.series === s.address)) ?? []
-            : [];
-          if (opening.some(s => needsQuote(s, checkTime))) {
-            throw Error("Refreshing live market quote. Review the updated order.");
-          }
-          if (action === "buy" && (!row || !valid(row)))
-            throw Error("Quote expired. Review a fresh quote.");
-          let path = "/prepare";
-          let body: unknown;
-          if (action === "strategy") {
-            if (!legs?.length) throw Error("Select a contract first.");
-            if (legs.length === 1) {
-              body = { wallet: signer.address, ...legs[0] };
+          if ((await rpc.getGenesisHash().send()) !== genesis)
+            throw Error("Expected Solana devnet.");
+          let t: { transaction: string; last_valid_height: number };
+          if (action === "reviewed") {
+            if (!quote || quote.quote_expires_at <= Date.now() / 1000)
+              throw Error("Quote expired. Review the order again.");
+            if (await rpc.getBlockHeight({ commitment: "confirmed" }).send() > BigInt(quote.last_valid_height))
+              throw Error("Transaction expired. Review the order again.");
+            t = quote;
+          } else {
+            let path = "/prepare";
+            let body: unknown;
+            if (action === "liquidity") {
+              path = "/vaults/prepare";
+              body = { wallet: signer.address, ...liquidity };
+            } else if (action === "claim") {
+              path = "/faucet/" + signer.address + "?asset=" + encodeURIComponent(claimAsset);
             } else {
-              path = "/strategy/prepare";
-              body = { wallet: signer.address, legs };
+              if (!position) throw Error("Select a position to close.");
+              body = {
+                wallet: signer.address, series: position.series, revision: 0,
+                quantity: position.quantity, position: position.address,
+                minimum_net: Math.floor(position.net * 0.99),
+              };
             }
-          } else if (action === "liquidity") {
-            path = "/vaults/prepare";
-            body = { wallet: signer.address, ...liquidity };
-          } else if (action === "claim") {
-            path = "/faucet/" + signer.address + "?asset=" + encodeURIComponent(claimAsset);
-          } else if (typeof action === "string") {
-            body = {
-              wallet: signer.address,
-              series: position?.series ?? row!.address,
-              revision: position ? 0 : row!.revision,
-              max_unit_premium: !position && row?.rfq ? row.native_ask ?? row.ask : undefined,
-              quantity: position?.quantity ?? quantity,
-              position: position?.address,
-              minimum_net: position ? Math.floor(position.net * 0.99) : 0,
-            };
+            progress(action === "claim" ? `Checking ${claimAsset} claim…` : "Preparing transaction…");
+            t = await fetchJSON(api + path, { method: "POST", body: JSON.stringify(body) });
           }
-          progress(action === "claim" ? `Checking ${claimAsset} claim…` : "Preparing transaction…");
-          const transfer = typeof action === "object" ? action : null;
-          if (transfer && (transfer.mint !== chain?.mint || (transfer.source.address !== owner && transfer.destination !== owner)))
-            throw Error("Trading wallet or USDA mint changed.");
-          const t = transfer ? await prepareUsdaTransfer(transfer) : await fetchJSON<{ transaction: string; last_valid_height: number }>(
-            api + path, { method: "POST", body: JSON.stringify(body) },
-          );
           progress("Review the transaction in your wallet.");
           if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
-          const payer = transfer?.source ?? signer;
-          const signed = await signPreparedTransaction(t.transaction, payer.address, payer.sign);
+          const signed = await signPreparedTransaction(t.transaction, signer.address, signer.sign);
           if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
-          const p: Pending = { ...signed, height: t.last_valid_height, claim: action === "claim", strategy: action === "strategy" };
-          localStorage.setItem(storage, JSON.stringify(p));
-          setPending(true);
-          await confirm(p, true);
-          if (transfer && signer.address === ownerRef.current) setModal(null);
+          if (quote && quote.quote_expires_at <= Date.now() / 1000)
+            throw Error("Quote expired during signing. Review the order again.");
+          signature = signed.signature;
+          const tx: Pending = { signature, height: t.last_valid_height, claim: action === "claim", strategy: action === "reviewed" };
+          localStorage.setItem(storage, JSON.stringify(tx));
+          progress("Submitting transaction…");
+          try {
+            await rpc.sendTransaction(signed.wire, {
+              encoding: "base64", skipPreflight: false, preflightCommitment: "confirmed",
+            }).send();
+          } catch (e) {
+            if (isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)) {
+              localStorage.removeItem(storage);
+              throw e;
+            }
+            // Submission may have reached the network even if the RPC reply was lost.
+          }
+          toast.dismiss(id);
+          if (ownerRef.current === owner) setReceipt({ key: storage, tx });
         },
       );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      setMsg(message);
-      if (signature && localStorage.getItem(storage)) {
-        toast.warning(message, feedback());
-      } else {
-        toast.error(message, feedback());
-      }
+      toast.error(message, feedback());
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -500,7 +497,7 @@ function Desk({
       blocked={busy || pending} wallet={showWallet} clear={clearTicket}
       update={leg => setStrategy(draft => draft.map(l => l.series === leg.series ? leg : l))}
       remove={series => setStrategy(draft => draft.filter(l => l.series !== series))}
-      submit={legs => { setModal(null); void transact("strategy", undefined, undefined, legs); }} />
+      review={reviewOrder} />
   ) : row && (
     <OrderPanel
       quoteStatus={needsQuote(row, now) ? quoteStatus : ""}
@@ -516,12 +513,8 @@ function Desk({
         setModal(null);
         navigate("Portfolio");
       }}
-      deposit={() => openFunds("deposit")}
       blocked={busy || pending}
-      buy={() => {
-        setModal(null);
-        void transact("buy");
-      }}
+      review={reviewOrder}
       wallet={showWallet}
     />
   );
@@ -553,7 +546,7 @@ function Desk({
   return (
     <App
       connected={!!owner}
-      tradingBalance={tradingBalance}
+      walletBalance={walletBalance}
       ticker={<MarketTicker chain={chain} />}
       screen={screen}
       navigate={(s) => {
@@ -562,14 +555,13 @@ function Desk({
         navigate(s);
       }}
       wallet={owner ? (
-        <WalletMenu key={owner} address={owner} withdraw={() => openFunds("withdraw")} view={showWallet} disconnect={disconnect} busy={busy} />
+        <WalletMenu key={owner} address={owner} view={showWallet} disconnect={disconnect} busy={busy} />
       ) : (
         <Button variant="ghost" className="wallet-trigger"
           aria-haspopup="dialog" disabled={!walletReady} onClick={showWallet}>
           Start trading
         </Button>
       )}
-      openFunds={openFunds}
     >
       {screen === "Trade" && (
         <>
@@ -668,11 +660,11 @@ function Desk({
           {feedError}
         </p>
       )}
-      {pending && (
-        <Button variant="outline" disabled={busy} onClick={() => transact("resume")}>
-          Check pending transaction
-        </Button>
-      )}
+      {review && review.owner === owner && <OrderReview review={review} now={now}
+        close={() => setReview(null)} blocked={busy || pending} confirm={quote => {
+          setReview(null);
+          void transact("reviewed", undefined, undefined, quote);
+        }} />}
       {modal === "sheet" && (
         <Modal title="Trade" sheet close={() => setModal(null)}>
           {ticket}
@@ -699,12 +691,6 @@ function Desk({
           )}
           {copyMsg && <p role="status">{copyMsg}</p>}
         </Modal>
-      )}
-      {signer && (modal === "deposit" || modal === "withdraw") && (
-        <WalletFunds tradingBalance={tradingBalance} initialMode={modal === "withdraw" ? "Withdraw" : "Deposit"} key={owner ?? "guest"} owner={signer} mint={chain?.mint}
-          disabled={busy || pending} connect={showWallet} close={() => setModal(null)}
-          faucet={() => { setModal(null); navigate("Faucet"); }}
-          submit={order => void transact(order)} status={msg} />
       )}
     </App>
   );

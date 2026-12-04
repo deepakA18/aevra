@@ -56,7 +56,7 @@ def include_name(name, kind, parents):
 
 
 # Override sqlalchemy.url with DATABASE_URL from environment
-database_url = os.environ.get("DATABASE_URL", "")
+database_url = os.environ.get("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
 if database_url.startswith("postgresql://"):
     database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 # Strip sslmode for asyncpg compatibility
