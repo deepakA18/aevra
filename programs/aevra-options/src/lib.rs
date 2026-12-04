@@ -160,7 +160,9 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             };
             let [amount] = words(args)?;
             require(amount > 0, Error::InvalidArgument)?;
-            let mut v = Vault::read(vault, program)?;
+            // Share pools are owned collectively and cannot use this maker-only path.
+            require(!pool::is_pool(vault)?, Error::InvalidAccountData)?;
+            let mut v = pool::capital(vault, program)?;
             signer(maker)?;
             key(maker, &v.maker)?;
             key(mint, &v.mint)?;
@@ -169,7 +171,15 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             let money = Custody::load(program, vault.address(), authority, treasury, mint)?;
             if op == 1 {
                 v.free_usdc = add(v.free_usdc, amount)?;
-                TransferChecked::new(wallet, mint, treasury, maker, amount, 6).invoke()?;
+                TransferChecked::new(
+                    wallet,
+                    mint,
+                    treasury,
+                    maker,
+                    amount,
+                    Mint::from_account_view(mint)?.decimals(),
+                )
+                .invoke()?;
             } else {
                 v.free_usdc = v
                     .free_usdc
@@ -177,7 +187,16 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
                     .ok_or(Error::InsufficientFunds)?;
                 money.pay(mint, wallet, amount)?;
             }
-            v.write(vault)
+            if pool::is_prop(vault)? {
+                let mut pool = pool::PropPool::read(vault, program)?;
+                if op == 2 {
+                    pool::check_utilization(&v)?;
+                }
+                pool.capital = v;
+                pool.write(vault)
+            } else {
+                v.write(vault)
+            }
         }
         3 => {
             let [series, vault, maker] = accounts else {
@@ -190,7 +209,16 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             Series::fresh(series, program)?;
             require(
                 strike > 0
-                    && if pool::is_pool(vault)? {
+                    && if pool::is_prop(vault)? {
+                        let pool = pool::PropPool::read(vault, program)?;
+                        cap == 0
+                            && asset
+                                == if pool.is_call == 1 {
+                                    state::INVERSE_BASE + u64::from(pool.decimals)
+                                } else {
+                                    pool.asset
+                                }
+                    } else if pool::is_pool(vault)? {
                         cap == 0
                             && asset
                                 == if pool::inverse(&v) {
@@ -232,7 +260,7 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
                 s.touched == 0
                     && observed > s.observed
                     && mark <= s.maximum()
-                    && (s.asset != state::INVERSE_SOL || spot > 0),
+                    && (s.inverse_unit().is_none() || spot > 0),
                 Error::InvalidArgument,
             )?;
             // Bound legacy standing quotes before replacing their original source timestamp.
@@ -276,13 +304,84 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
         6 => open(program, accounts, args),
         7 => settle(program, accounts, args),
         8 => claim_usda(program, accounts, args),
+        15 => init_quota(program, accounts, args),
+        14 => pool::init_prop(program, accounts, args),
         9..=13 => pool::process(op, program, accounts, args),
         _ => Err(Error::InvalidInstructionData),
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, Zeroable)]
+struct FaucetQuota {
+    tag: u64,
+    mint: state::Key,
+    claim: u64,
+    daily_cap: u64,
+    day: u64,
+    issued: u64,
+    legacy_receipt: u64,
+}
+impl State for FaucetQuota {
+    const TAG: u64 = 7;
+}
+
+fn init_quota(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+    let [quota, mint, multisig, maker, payer, system] = accounts else {
+        return Err(Error::NotEnoughAccountKeys);
+    };
+    let [claim, daily_cap, legacy_receipt] = words(args)?;
+    signer(maker)?;
+    signer(payer)?;
+    let token = Mint::from_account_view(mint)?;
+    let owners = pinocchio_token::state::Multisig::from_account_view(multisig)?;
+    let faucet =
+        Address::find_program_address(&[b"usda-faucet", mint.address().as_ref()], program).0;
+    require(
+        system.address() == &pinocchio_system::ID
+            && token.is_initialized()
+            && token.mint_authority() == Some(multisig.address())
+            && owners.is_initialized()
+            && owners.signers_len() == 2
+            && owners.required_signers() == 1
+            && owners.signers().contains(maker.address())
+            && owners.signers().contains(&faucet)
+            && claim > 0
+            && daily_cap >= claim
+            && legacy_receipt <= 1,
+        Error::InvalidArgument,
+    )?;
+    let (expected, bump) =
+        Address::find_program_address(&[b"faucet-quota", mint.address().as_ref()], program);
+    require(quota.address() == &expected, Error::InvalidSeeds)?;
+    let bump = [bump];
+    let seeds = [
+        b"faucet-quota".as_ref().into(),
+        mint.address().as_ref().into(),
+        (&bump).into(),
+    ];
+    pinocchio_system::create_account_with_minimum_balance_signed(
+        quota,
+        size_of::<FaucetQuota>(),
+        program,
+        payer,
+        None,
+        &[Signer::from(&seeds)],
+    )?;
+    FaucetQuota {
+        tag: FaucetQuota::TAG,
+        mint: mint.address().to_bytes(),
+        claim,
+        daily_cap,
+        day: 0,
+        issued: 0,
+        legacy_receipt,
+    }
+    .write(quota)
+}
+
 fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
-    let [wallet, receipt, mint, destination, multisig, faucet, token] = accounts else {
+    let [wallet, receipt, mint, destination, multisig, faucet, token, quota] = accounts else {
         return Err(Error::NotEnoughAccountKeys);
     };
     words::<0>(args)?;
@@ -291,7 +390,15 @@ fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResu
         token.address() == &pinocchio_token::ID,
         Error::IncorrectProgramId,
     )?;
-    let expected = Address::create_with_seed(wallet.address(), "aevra-usda-v1", program)
+    let mut limits = FaucetQuota::read(quota, program)?;
+    key(mint, &limits.mint)?;
+    let mint_seed = pool::member_seed(mint.address());
+    let receipt_seed = if limits.legacy_receipt == 1 {
+        "aevra-usda-v1"
+    } else {
+        core::str::from_utf8(&mint_seed).map_err(|_| Error::InvalidSeeds)?
+    };
+    let expected = Address::create_with_seed(wallet.address(), receipt_seed, program)
         .map_err(|_| Error::InvalidSeeds)?;
     require(
         receipt.address() == &expected && receipt.owned_by(program),
@@ -304,6 +411,14 @@ fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResu
         require(time >= u64::from_le_bytes(next), Error::Custom(6003))?;
         data.copy_from_slice(&add(time, 86_400)?.to_le_bytes());
     }
+    let day = time / 86_400;
+    if day != limits.day {
+        limits.day = day;
+        limits.issued = 0;
+    }
+    limits.issued = add(limits.issued, limits.claim)?;
+    require(limits.issued <= limits.daily_cap, Error::Custom(6006))?;
+    limits.write(quota)?;
     check_ata(destination, wallet.address(), mint)?;
     let (authority, bump) =
         Address::find_program_address(&[b"usda-faucet", mint.address().as_ref()], program);
@@ -314,8 +429,16 @@ fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResu
         mint.address().as_ref().into(),
         (&bump).into(),
     ];
-    MintToChecked::with_multisig_signers(mint, destination, multisig, 1_000_000_000, 6, &[&*faucet])
-        .invoke_signed(&[Signer::from(&seeds)])
+    let decimals = Mint::from_account_view(mint)?.decimals();
+    MintToChecked::with_multisig_signers(
+        mint,
+        destination,
+        multisig,
+        limits.claim,
+        decimals,
+        &[&*faucet],
+    )
+    .invoke_signed(&[Signer::from(&seeds)])
 }
 
 fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {

@@ -85,7 +85,7 @@ function PriceToggle({
     >
       {(["last", "mark"] as const).map((v) => (
         <button key={v} aria-pressed={source === v} onClick={() => change(v)}>
-          {v === "last" ? "Last Price" : "Mark Price"}
+          {v === "last" ? "Last Price" : "Phoenix Perps Mark"}
         </button>
       ))}
     </div>
@@ -513,7 +513,7 @@ function TerminalChart({
             </button>
           ))}
         </div>
-        <small title="Phoenix Perps with UTC timestamps">Phoenix (UTC)</small>
+        <small title="Phoenix Perps with UTC timestamps">{source === "mark" ? "Phoenix Perps Mark" : "Phoenix Perps Last"} (UTC)</small>
         <div role="group" aria-label="Price scale">
           {(
             [
@@ -552,7 +552,7 @@ function TerminalChart({
 }
 
 export default function PhoenixChart({ symbol }: { symbol: string }) {
-  const [source, setSource] = useState<PriceSource>("last");
+  const [source, setSource] = useState<PriceSource>("mark");
   const [failed, setFailed] = useState(false);
   const fallback = useCallback(() => setFailed(true), []);
   if (libraryPath && !failed)

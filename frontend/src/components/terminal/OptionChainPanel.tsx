@@ -1,3 +1,4 @@
+import { currency } from "./model";
 import {
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,7 @@ import {
 import { Crosshair } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DraftLeg } from "./StrategyTicket";
-import { fmt, isCall, grossClosePrice, valid, type Row, type Analytics } from "./model";
+import { fmt, formatOrderNumber, isCall, grossClosePrice, valid, type Row, type Analytics } from "./model";
 
 const book = ["Bids", "Mark", "Ask"] as const;
 const details = [
@@ -40,17 +41,16 @@ function QuoteCell({
   onSelect?: () => void;
 }) {
   const node = useRef<HTMLSpanElement>(null);
-  // Estimates are displayed to the nearest cent (10,000 micro-USD).
-  const displayPrice = value ?? (estimate == null ? null : Math.round(estimate / 10_000) * 10_000);
-  const text = displayPrice == null ? "—" : fmt(displayPrice);
-  const previous = useRef(displayPrice);
+  const displayPrice = value ?? estimate;
+  const text = displayPrice == null ? "—" : formatOrderNumber(displayPrice / 1e6);
+  const previous = useRef(text);
   useEffect(() => {
     const last = previous.current;
-    previous.current = displayPrice;
+    previous.current = text;
     if (
-      last == null ||
-      displayPrice == null ||
-      last === displayPrice ||
+      last === "—" ||
+      text === "—" ||
+      last === text ||
       !node.current?.getClientRects().length ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     )
@@ -63,7 +63,7 @@ function QuoteCell({
       { duration: 650, easing: "ease-out" },
     );
     return () => animation.cancel();
-  }, [displayPrice]);
+  }, [text]);
   const indicative = value == null && estimate != null;
   const help = indicative ? `Model estimate ${text} USD (unavailable for execution). ${label}`
     : value != null ? `${text} USD. ${label}` : label;
@@ -268,7 +268,7 @@ export function OptionChainPanel({
             estimate={contract.touched ? undefined : model?.ask}
             selected={strategy ? !!leg && !leg.position : contract.address === row.address}
             onSelect={strategy ? blocked ? undefined : () => selectLeg(contract, false) : () => select(contract.address)}
-            label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.inverse ? "SOL-settled call" : contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
+            label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.inverse ? currency(contract) + "-settled call" : contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
           />
         );
       case "Mark":
@@ -281,7 +281,7 @@ export function OptionChainPanel({
       case "Funding / h":
         return live ? fmt(contract.daily_funding / 24) : "—";
       case "Max payout":
-        if (contract.inverse) return "1 SOL";
+        if (contract.inverse) return "1 " + currency(contract);
         return fmt(
           contract.cap ? contract.cap - contract.strike : contract.strike,
         );
@@ -305,7 +305,7 @@ export function OptionChainPanel({
           label="Unlisted strike"
         />
       );
-    if (metric === "Max payout") return side === "call" && rows.some(r => r.inverse) ? "1 SOL" : fmt(strike);
+    if (metric === "Max payout") return side === "call" && rows.some(r => r.inverse) ? "1 " + currency(rows.find(r => r.inverse)) : fmt(strike);
     if (model && metric === "Mark")
       return <span title="Indicative model value">{fmt(model.mark, 2)}</span>;
     if (model && metric === "Delta") return model.delta.toPrecision(4);
@@ -407,7 +407,7 @@ export function OptionChainPanel({
           onClick={toggleStrategy}>{strategy ? "Exit strategy" : "Build strategy"}</Button>
         <small>
           {analytics?.model_spot ? <span title={`Reference at ${referenceTime}`}>
-            Phoenix {analytics.model_source === "oracle" ? "oracle" : "hourly close"} <b>${fmt(analytics.model_spot, 2)}</b>
+            Phoenix {analytics.model_source === "mark" ? "mark" : analytics.model_source === "oracle" ? "oracle" : "hourly close"} <b>${fmt(analytics.model_spot, 2)}</b>
           </span> : null}
           <span>{rows.filter(r => r.capacity > 0 && valid(r)).length} live asks</span>
           <span>Model vol{" "}

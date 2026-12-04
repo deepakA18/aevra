@@ -130,7 +130,7 @@ The local Phoenix validator fixture finalized a 0.25 SOL opening hedge and an of
 
 The pilot activated on public devnet on December 4, 2026 (India time). The finalized executable at slot 529117638 matches the SBPF v3 build with SHA-256 `7e6c6a72350a81431ef5bced2bfc016d761f65672116c3c86a6dd911de6b1581`. Each pool has 40 verified SOL strikes from $62.50 to $82.00. Both treasuries started empty. The fee payer spent a net 0.11467235 devnet SOL on the upgrade and provisioning. Unsigned wallet deposits simulated successfully for both assets. [Program upgrade](https://explorer.solana.com/tx/4fnAJpr96h6Pmi3dKiWLoa4VReeVwaDzy1xKHzi1uZ9HDD4VCtmTcMyp7rsoxXbKmq7ZKfof5D1u66GgKcReLBtF?cluster=devnet) · [SOL pool](https://explorer.solana.com/address/DxdwfkEYrMmVEmeXYMGiPaWMT6z1kJgNRouYhw8oQnzD?cluster=devnet) · [USDA pool](https://explorer.solana.com/address/74TJupcppb4GQTh9Tqrj23DfHrG7LvZttV8TfXSCh39Q?cluster=devnet)
 
-The `covered` section of the deployment manifest activates the new SOL listings in Trade and the two pools in Vaults. Legacy positions keep their original accounts, cap, funding rules and close instruction. The legacy worker continues to publish SOL observations and quotes zero new size once it loads this manifest.
+The `covered` section of the deployment manifest identifies the original SOL listings and their two share pools. Legacy positions keep their original accounts, cap, funding rules and close instruction. The legacy worker continues to publish SOL observations and quotes zero new size once it loads this manifest.
 
 One call covers one SOL. Strike and spot are micro-USD. Call premium, mark, funding and settlement use wrapped SOL lamports. Gross intrinsic in lamports is `floor(1_000_000_000 × max(spot − strike, 0) / spot)` for positive spot. The holder can redeem the greater of mark and intrinsic after a fresh observation. The program limits the call mark to one SOL and the put mark to the strike in micro-USDA. At purchase the wallet premium and the vault contribution together fund the entire reserve in the same token. The wallet flow wraps the required SOL shortfall. Call proceeds arrive in the wallet’s wrapped SOL token account.
 
@@ -142,11 +142,34 @@ Withdrawals queue in shares and redeem at the share value when processed. Reques
 
 ### Operator entry points
 
-Build the new program and run the LiteSVM tests before upgrading devnet. Build the public release with SBPF v3. After an authorized upgrade, run `python -m engine.covered_maker init --payer <devnet-fee-payer>` with the original desk maker and the same persistent keys directory on every retry. This provisions separate pool treasuries and copies the existing SOL strikes. The operator publishes the manifest only after both sets of listings exist. LP deposits through Vaults supply the underwriting capital.
+Build the new program and run the LiteSVM tests before upgrading devnet. Build the public release with SBPF v3. After an authorized upgrade, run `python -m engine.covered_maker init --payer <devnet-fee-payer>` with the original desk maker and the same persistent keys directory on every retry. This provisions separate pool treasuries and copies the existing SOL strikes. The operator publishes the manifest only after both sets of listings exist. The original pilot used LP deposits for underwriting.
 
 Distribute the updated manifest to the API, indexer and workers. Run these independent processes:
 
 - `python -m engine.covered_maker publisher` publishes Phoenix-derived spot and mark with the existing publisher key. Give this worker its own funded fee payer so settlement can continue independently of the maker.
 - `python -m engine.covered_maker maker` posts standing offers using the maker key. Every fill rechecks free inventory on chain.
-- `python -m engine.covered_maker keeper` handles eligible LP redemptions using only a fee payer. LPs can also redeem directly from Vaults.
+- `python -m engine.covered_maker keeper` handles eligible LP redemptions using only a fee payer. Wallets with legacy shares or a queued request can manage withdrawals in Portfolio.
 - The existing capped-market worker and finalized indexer continue to serve legacy positions. The indexer follows both additional treasuries when the pilot is active.
+
+## Multi-market maker inventory
+
+The `prop_pools` manifest entries identify the new maker-owned call and put pools. Each market has its own publisher signing key and USDA put reserve. Calls use the market’s underlying SPL mint. Only the desk maker can move free inventory. A position holds its entire payout reserve until close. New fills check the projected 85% utilization ceiling and eight-position limit on chain. Redemption still requires a fresh publisher observation.
+
+Use `python -m engine.covered_maker init-prop --payer <devnet-fee-payer> --sol-inventory 10` to provision the five-market pilot. Reuse the original desk maker and persistent keys directory on every retry. Setup funds a new pool atomically and skips existing inventory on retry. The USDA faucet uses its original wallet receipt. Mock underlying faucets have independent receipts. Each allows one grant per wallet per rolling 24 hours and 100 grants per mint per UTC day.
+
+The publisher and maker commands above start a worker for each configured market. Give the publisher its market-specific `AEVRA_PUBLISHER_<SYMBOL>_KEYPAIR` secret or corresponding `feed-<SYMBOL>.json` file. The publisher reads fresh Phoenix Perps marks and computes realized volatility from Phoenix mark candles. Funding accrues while the price is fresh and is collected during settlement. The keeper remains available for existing SOL LP withdrawal requests. Distribute the public manifest and restart the API, indexer and workers after provisioning.
+
+For the in-house pilot, `python -m engine.covered_maker bot` runs one task per provisioned market. It updates the observation and standing offer together. Run one instance with the funded worker payer, maker key, publisher keys and read-only Phoenix gateway. The separate publisher and maker roles are available for deployments with separate signers.
+
+### Public devnet verification, December 4, 2026
+
+The five-market release matched SHA-256 `d684626e681d9a95d905639f342a6eaace6b6b7621fe943f130aa7d773a89f91` on chain. The initial call inventories were 10 wSOL, 2 tBTC and 10 each of mETH, mGOLD and mNVDA. BTC puts started with 1,000,000 mock USDA. Each other put pool started with 50,000. The CLI fee payer used 10 devnet SOL for inventory and 0.143233025 devnet SOL net for deployment, rent and provisioning. [Program upgrade](https://explorer.solana.com/tx/FYQXboGPjJsobedK9XauJsGChoVEF2DmniaWEufzZdSo9y2V4cVndsZhK5JDHJdz3C9PwXWNTQk6jq5J6K297T2?cluster=devnet)
+
+The separate tester wallet claimed USDA and tBTC, opened and closed all four positions, and accrued funding in each. Each row shows one contract. The buyer payout and the return to free inventory sum to the reserve in the same token.
+
+| Contract | Reserve | Buyer payout | Returned to maker |
+| --- | ---: | ---: | ---: |
+| [BTC call](https://explorer.solana.com/tx/2CvdPPmMx8ouv4H7PWTqBwqMKmpPWdBaXhbx6NTRp7fR2Yo9NhYv953m2fKEdQD7G62WZo4j5Zjw7SMLC2SA7hsp?cluster=devnet) | 1.00000000 tBTC | 0.03431175 | 0.96568825 |
+| [BTC put](https://explorer.solana.com/tx/3LtKjDXM4iKaGAR8HBYEvGMaxGUPYvVsZF6QMwCEn5MZHUpLNyVkDNNQKVnNptapKnSjz3LkkpRxiMvp2fcCeCva?cluster=devnet) | 51000.000000 USDA | 850.832998 | 50149.167002 |
+| [SOL call](https://explorer.solana.com/tx/47F9hKdpHwX27C9kXFV6yvMnVgrS4jqPFawiTiqEcaCn9Zp7j1NZokda8ziLPAzbs1X9tsSVCUhAPAbYLxrMqCyk?cluster=devnet) | 1.000000000 wSOL | 0.009176316 | 0.990823684 |
+| [SOL put](https://explorer.solana.com/tx/41sfPcV6yJmnF9tEy2ykNrTdbm2cXa9Js3VML5EbGcKF4H3sR2CXozYH9FA4xchJKrcU75z486esBRidAMTAr956?cluster=devnet) | 66.000000 USDA | 1.429183 | 64.570817 |

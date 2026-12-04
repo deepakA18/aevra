@@ -1,9 +1,10 @@
+import { deskPath } from "../../lib/deskRoutes";
 import { Button } from "@/components/ui/button";
 import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
 import { Modal } from "./Modal";
-import { fmt, title, valid, settlement, isCall, type Row, type Account } from "./model";
+import { availableBalance, currency, fmt, title, valid, orderSettlement, isCall, type Row, type Account } from "./model";
 
 type Props = {
   row: Row;
@@ -51,12 +52,13 @@ export function OrderPanel({
     owner: string;
   } | null>(null);
   const strikeHint = useId();
+  const [editingStrike, setEditingStrike] = useState(false);
   const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
   const fresh = listed && valid(row);
   const wholeSize = Number.isSafeInteger(qty) && qty > 0;
   const sizeOK = wholeSize && qty <= row.capacity;
   const ask = row.native_ask ?? row.ask;
-  const cash = !account ? undefined : row.inverse ? account.lamports + (account.wrapped_sol ?? 0) : account.cash;
+  const cash = !account ? undefined : availableBalance(account, row);
   const capacity = fresh ? row.capacity : 0;
   const maxSize = cash === undefined ? 0 : Math.min(capacity,
     ask > 0 ? Math.floor(cash / ask) : capacity);
@@ -77,10 +79,10 @@ export function OrderPanel({
         <AssetIcon symbol={row.symbol} />
         <div>
           <strong>
-            {listed ? title(row) : row.symbol + (isCall(row) ? " Call" : " Put")}
+            {listed ? title(row, 2) : row.symbol + (isCall(row) ? " Call" : " Put")}
           </strong>
           {listed && <small>
-            {row.inverse ? "Uncapped call settled in SOL" : row.cap ? "Capped at $" + fmt(row.cap) : row.covered ? "USDA cash-secured put" : "Standard put"}
+            {row.inverse ? `Uncapped call settled in ${currency(row)}` : row.cap ? "Capped at $" + fmt(row.cap, 2) : row.covered ? "USDA cash-secured put" : "Standard put"}
           </small>}
         </div>
       </div>
@@ -108,7 +110,7 @@ export function OrderPanel({
         })}
       </div>
       <dl className="ticket-account">
-        <div><dt>Available to trade</dt><dd>{cash == null ? "—" : settlement(cash, row.inverse)}</dd></div>
+        <div><dt>Available to trade</dt><dd>{cash == null ? "—" : orderSettlement(cash, row)}</dd></div>
         <div>
           <dt>Position at this strike</dt>
           <dd>{!listed || position == null ? "—" : position.toLocaleString() + " " + row.symbol}
@@ -121,14 +123,18 @@ export function OrderPanel({
         <span className="ticket-value">
           <input type="text" inputMode="decimal" autoComplete="off" aria-label="Strike price in USD"
             aria-invalid={!listed} aria-describedby={listed ? undefined : strikeHint}
-            value={strikeText ?? String(row.strike / 1e6)}
+            value={strikeText ?? (editingStrike ? String(row.strike / 1e6) : fmt(row.strike, 2))}
+            onFocus={() => setEditingStrike(true)}
             onChange={e => {
               const text = e.target.value;
               const strike = strikeInMicros(text);
               const match = rows.find(s => s.strike === strike && isCall(s) === isCall(row));
               select(match?.address ?? row.address, text);
             }}
-            onBlur={() => { if (listed && strikeText !== undefined) select(row.address); }} />
+            onBlur={() => {
+              setEditingStrike(false);
+              if (listed && strikeText !== undefined) select(row.address);
+            }} />
           <span>USD</span>
         </span>
       </label>
@@ -156,7 +162,7 @@ export function OrderPanel({
         </div>
       </div>
       {listed && <FundingPanel row={row} quantity={wholeSize ? qty : 0} />}
-      {!listed ? null : !fresh ? (
+      {!listed ? null : row.pool_live === 8 ? <p className="note">Pool at pilot capacity (8/8 slots)</p> : !fresh ? (
         <p className="note">{row.touched ? "Payout boundary reached." : "Waiting for a fresh maker quote."}</p>
       ) : !capacity ? (
         <p className="note">Maker size is currently unavailable.</p>
@@ -170,23 +176,24 @@ export function OrderPanel({
       <Button className="primary" disabled={!!owner && (blocked || (!allowed && !needsDeposit))}
         onClick={() => {
           if (!owner) wallet();
+          else if (needsDeposit && row.inverse && currency(row) !== "SOL") window.location.assign(deskPath("Faucet"));
           else if (needsDeposit && row.inverse) window.open("https://faucet.solana.com/", "_blank", "noopener,noreferrer");
           else if (needsDeposit) deposit();
           else if (allowed) setReview({ address: row.address, revision: row.revision, qty, ask, owner });
         }}>
-        {!owner ? "Connect wallet" : needsDeposit ? (row.inverse ? "Get devnet SOL" : "Deposit USDA") : "Review order"}
+        {!owner ? "Connect wallet" : needsDeposit ? (row.inverse ? "Get devnet " + currency(row) : "Deposit USDA") : "Review order"}
       </Button>
       {review && (
         <Modal title="Review order" close={() => setReview(null)}>
-          <p className="instrument">{title(row)}</p>
+          <p className="instrument">{title(row, 2)}</p>
           <p>
-            {review.qty} contract{review.qty === 1 ? "" : "s"} for a total premium of {settlement(review.ask * review.qty, row.inverse)}
+            {review.qty} contract{review.qty === 1 ? "" : "s"} for a total premium of {orderSettlement(review.ask * review.qty, row)}
           </p>
           <p className="note">
             Funding varies with the mark and is collected on close. Your wallet
             also supplies devnet SOL for network fees and account rent.
           </p>
-          {row.inverse && <p className="note">Your wallet wraps the SOL needed for the premium. Settlement returns wrapped SOL.</p>}
+          {row.inverse && currency(row) === "SOL" && <p className="note">Your wallet wraps the SOL needed for the premium. Settlement returns wrapped SOL.</p>}
           {!same && (
             <p>
               Quote updated. Return to the ticket to review the latest terms.
@@ -200,7 +207,7 @@ export function OrderPanel({
               buy();
             }}
           >
-            Buy {isCall(row) ? "call" : "put"} for {settlement(review.ask * review.qty, row.inverse)}
+            Buy {isCall(row) ? "call" : "put"} for {orderSettlement(review.ask * review.qty, row)}
           </Button>
         </Modal>
       )}

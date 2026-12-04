@@ -47,7 +47,7 @@ import { PriceChart } from "./terminal/Charts";
 import { Portfolio, History } from "./terminal/Portfolio";
 import { WalletMenu } from "./terminal/WalletMenu";
 import { WalletPicker } from "./terminal/WalletPicker";
-import { LiquidityVaults, type LiquidityOrder } from "./terminal/LiquidityVaults";
+import { LegacyWithdrawals, type WithdrawalOrder } from "./terminal/LegacyWithdrawals";
 import { Faucet } from "./terminal/Faucet";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
@@ -349,12 +349,12 @@ function Desk({
     }
     localStorage.removeItem(storage);
     setPending(false);
-    setMsg(p.claim ? "1,000 USDA minted to your wallet." : "Finalized on devnet.");
+    setMsg(p.claim ? "Faucet claim finalized." : "Finalized on devnet.");
     if (p.strategy && owner === ownerRef.current) setStrategy(null);
     await refresh();
     await history();
   }
-  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity" | "strategy" | UsdaTransfer, position?: Pos, liquidity?: LiquidityOrder, legs?: StrategyOrder[]) {
+  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity" | "strategy" | UsdaTransfer, position?: Pos, liquidity?: WithdrawalOrder, legs?: StrategyOrder[], claimAsset = "USDA") {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -385,7 +385,7 @@ function Desk({
             path = "/vaults/prepare";
             body = { wallet: signer.address, ...liquidity };
           } else if (action === "claim") {
-            path = "/faucet/" + signer.address;
+            path = "/faucet/" + signer.address + "?asset=" + encodeURIComponent(claimAsset);
           } else if (typeof action === "string") {
             body = {
               wallet: signer.address,
@@ -436,7 +436,7 @@ function Desk({
       const existing = draft.find(l => l.series === contract.address);
       const rest = draft.filter(l => l.series !== contract.address);
       if (existing && !!existing.position === close) return rest;
-      return [...rest, { series: contract.address, name: title(contract), quantity: position?.quantity ?? 1, position: position?.address }];
+      return [...rest, { series: contract.address, name: title(contract, 2), quantity: position?.quantity ?? 1, position: position?.address }];
     });
   }
   const ticket = strategy ? (
@@ -599,16 +599,16 @@ function Desk({
           </Button>
         </>
       )}
-      {screen === "Vaults" && <LiquidityVaults key={owner ?? "guest"} owner={owner} busy={busy || pending}
-        connect={showWallet} submit={order => void transact("liquidity", undefined, order)} />}
       {screen === "Faucet" && (
         <Faucet key={owner ?? "guest"} owner={owner} busy={busy} pending={pending}
-          connect={showWallet} claim={() => void transact("claim")} />
+          connect={showWallet} claim={asset => void transact("claim", undefined, undefined, undefined, asset)} />
       )}
       {screen === "Portfolio" && (
         <div className="stack">
           <div className="market-header"><h1>Portfolio</h1></div>
           {positions}
+          {owner && <LegacyWithdrawals key={owner} owner={owner} busy={busy || pending}
+            submit={order => void transact("liquidity", undefined, order)} />}
           {activity}
         </div>
       )}

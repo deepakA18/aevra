@@ -2,7 +2,7 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "./Modal";
-import { floorNet, settlement, valid, type Account, type Row } from "./model";
+import { availableBalance, currency, floorNet, orderSettlement, valid, type Account, type Row } from "./model";
 
 export type DraftLeg = { series: string; name: string; quantity: number; position?: string };
 export type StrategyOrder = {
@@ -41,21 +41,22 @@ export function StrategyTicket({ legs, rows, account, owner, blocked, update, re
       quantity, position: leg.position, minimum_net: leg.position ? -amount : 0 };
     return { leg, row, held, quantity, amount, ready, order };
   });
-  const totals = [false, true].flatMap(inverse => {
-    const matching = items.filter(i => i.row && !!i.row.inverse === inverse);
-    return matching.length ? [{ inverse, amount: matching.reduce((sum, i) => sum + i.amount, 0) }] : [];
-  });
+  const totals = new Map<string, { row: Row; amount: number }>();
+  for (const item of items) {
+    if (!item.row) continue;
+    const label = currency(item.row);
+    totals.set(label, {row: item.row, amount: (totals.get(label)?.amount ?? 0) + item.amount});
+  }
   const priced = items.length > 0 && items.every(i => i.ready);
-  const affordable = account && totals.every(t => Number.isSafeInteger(t.amount) &&
-    t.amount <= (t.inverse ? account.lamports + (account.wrapped_sol ?? 0) : account.cash));
+  const affordable = account && [...totals.values()].every(t => Number.isSafeInteger(t.amount) && t.amount <= availableBalance(account, t.row));
   const tooLarge = legs.length > 8 || legs.filter(leg => !leg.position).length > 2;
   const allowed = legs.length >= 2 && !tooLarge && priced && affordable && !blocked;
   const orders = items.map(i => i.order);
   const fingerprint = JSON.stringify(items.map(i => [i.order, i.amount]));
   const same = review?.owner === owner && review?.fingerprint === fingerprint;
-  const summary = totals.map(t => <div key={String(t.inverse)}>
+  const summary = [...totals.values()].map(t => <div key={currency(t.row)}>
     <dt>{t.amount < 0 ? "Minimum credit" : "Maximum debit"}</dt>
-    <dd>{settlement(Math.abs(t.amount), t.inverse)}</dd>
+    <dd>{orderSettlement(Math.abs(t.amount), t.row)}</dd>
   </div>);
   return <div className="ticket strategy-ticket">
     <h2>Strategy <small>{legs.length} {legs.length === 1 ? "leg" : "legs"}</small></h2>
@@ -63,7 +64,7 @@ export function StrategyTicket({ legs, rows, account, owner, blocked, update, re
     {items.map(({ leg, held, row, quantity, amount, ready }) => <div className="strategy-leg" key={leg.series}>
       <div>
         <strong>{leg.position ? "Close" : "Buy"} {leg.name}</strong>
-        <small>{ready ? settlement(Math.abs(amount), row?.inverse) : "Unavailable at this size"}</small>
+        <small>{ready ? orderSettlement(Math.abs(amount), row) : "Unavailable at this size"}</small>
         {leg.position && held.length > 1 && <select aria-label={'Position for ' + leg.name} value={leg.position}
           disabled={blocked} onChange={e => update({ ...leg, position: e.target.value })}>
           {held.map(p => <option key={p.address} value={p.address}>{p.quantity} contracts ({p.address.slice(0, 6)})</option>)}
@@ -86,7 +87,7 @@ export function StrategyTicket({ legs, rows, account, owner, blocked, update, re
     {review && <Modal title="Review strategy" close={() => setReview(null)}>
       <dl className="ledger">{items.map(i => <div key={i.leg.series}>
         <dt>{i.leg.position ? "Close" : "Buy"} {i.leg.name} × {i.quantity}</dt>
-        <dd>{settlement(Math.abs(i.amount), i.row?.inverse)}</dd>
+        <dd>{orderSettlement(Math.abs(i.amount), i.row)}</dd>
       </div>)}{summary}</dl>
       <p className="note">All legs settle together. Totals exclude network fees and account rent.
         {legs.some(l => l.position) && " Close proceeds include a 1% tolerance."}</p>

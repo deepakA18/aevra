@@ -2,6 +2,12 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "redirects": [
     {
+      "source": "/vaults",
+      "has": [{ "type": "host", "value": "app.aevra.fun" }],
+      "destination": "/portfolio",
+      "permanent": true
+    },
+    {
       "source": "/app/devnet",
       "has": [{ "type": "host", "value": "aevra.fun" }],
       "destination": "https://app.aevra.fun/",
@@ -16,7 +22,7 @@
   ],
   "rewrites": [
     {
-      "source": "/:screen(portfolio|vaults|faucet)",
+      "source": "/:screen(portfolio|faucet)",
       "has": [{ "type": "host", "value": "app.aevra.fun" }],
       "destination": "/index.html"
     },

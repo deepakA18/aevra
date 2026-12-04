@@ -33,8 +33,8 @@ from engine.capped_pricing import (
 from engine.covered_maker import covered_ask, mark_for
 from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, owned
-from exchange.capped_options import ASSETS, POSITION_SPACE
-from exchange.covered_market import covered_side, listings, read_pool
+from exchange.capped_options import ASSETS, POSITION_SPACE, CappedOptions
+from exchange.covered_market import covered_side, listings, pool_client, read_pool
 from exchange.covered_options import SOL
 
 router = APIRouter(prefix="/devnet")
@@ -126,20 +126,30 @@ def analytics(symbol: str):
         candles, sigma = chart_inputs(symbol, epoch)
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         candles, sigma = [], None
+    m = market()
+    prop = any(
+        spec["market"] == symbol for spec in getattr(m, "config", {}).get("prop_pools", {}).values()
+    )
     try:
-        fixing, model_time = phoenix(symbol)
-        source = "oracle"
+        fixing, model_time = phoenix(symbol, mark=True) if prop else phoenix(symbol)
+        source = "mark" if prop else "oracle"
     except (httpx.HTTPError, ArithmeticError, ValueError, KeyError, TypeError):
         fixing = round(candles[-1]["price"] * 1_000_000) if candles else None
         model_time = candles[-1]["time"] if candles else None
         source = "hourly_close" if candles else None
 
-    m = market()
     rows = [s for s in m.snapshot()[3] if s.symbol == symbol]
     contracts = [(s, None) for s in rows]
-    pools = listings(m) if symbol == "SOL" else {}
-    for side in pools:
-        contracts.extend((s, side) for s in read_pool(m, side).series.values())
+    pools = {}
+    units = {}
+    for pool_key, spec in listings(m).items():
+        if spec.get("market", "SOL") == symbol:
+            side = spec.get("side", pool_key)
+            pools[side] = pool_key
+            pool = read_pool(m, pool_key)
+            for s in pool.series.values():
+                contracts.append((s, side))
+                units[s.address] = 10**pool.client.decimals
 
     greeks, indicative_greeks, series_models = {}, {}, {}
     for s, side in contracts:
@@ -151,7 +161,7 @@ def analytics(symbol: str):
         if sigma is None:
             continue
         if fixing:
-            model = chain_model(fixing, s.strike, s.cap, sigma, side)
+            model = chain_model(fixing, s.strike, s.cap, sigma, side, units.get(s.address, SOL))
             series_models[s.address] = model
         if s.spot > 0 and epoch <= s.observed <= now and now - s.observed <= 60:
             sample = bounded_greeks(s.spot, s.strike, s.cap, sigma)
@@ -172,6 +182,7 @@ def analytics(symbol: str):
                     0 if side in pools else cap,
                     sigma,
                     side if side in pools else None,
+                    10 ** listings(m)[pools[side]].get("decimals", 9) if side in pools else SOL,
                 )
                 models[strike][side] = dict(
                     mark=model["mark"],
@@ -193,18 +204,18 @@ def analytics(symbol: str):
     )
 
 
-def chain_model(spot, strike, cap, sigma, pool_side):
+def chain_model(spot, strike, cap, sigma, pool_side, unit=SOL):
     """Indicative one-contract values in micro-USD. No inventory or executable size."""
     greeks = bounded_greeks(spot, strike, cap, sigma)
     if pool_side == "call":
         greeks["delta"] += 1
-        mark = mark_for("call", spot, strike, sigma)
-        close = max(mark, max(0, spot - strike) * SOL // spot)
-        ask = covered_ask(mark, close, SOL)
+        mark = mark_for("call", spot, strike, sigma, unit)
+        close = max(mark, max(0, spot - strike) * unit // spot)
+        ask = covered_ask(mark, close, unit)
         return dict(
-            mark=mark * spot // SOL,
-            close=close * spot // SOL,
-            ask=ask * spot // SOL if ask > close else None,
+            mark=mark * spot // unit,
+            close=close * spot // unit,
+            ask=ask * spot // unit if ask > close else None,
             greeks=greeks,
         )
     mark, delta = bounded_mark(spot, strike, cap, sigma)
@@ -240,17 +251,32 @@ def portfolio(wallet: str):
                 "closeable": s.touched or 0 <= now - s.observed <= 60,
             }
         )
+    balances = {}
     for side in listings(m):
         pool = read_pool(m, side)
+        if pool.client.inverse and pool.client.mint != WRAPPED_SOL_MINT:
+            balances[pool.client.token_label] = covered.token_balance(m, buyer, pool.client.mint)
         for p in m.positions(buyer, series_keys=pool.series):
             s = pool.series[p.series]
             net, fee = s.proceeds(p.quantity, p.entry_index, pool.now)
-            positions.append(dict(address=p.address, series=p.series, quantity=p.quantity,
-                                  premium=s.maximum*p.quantity-p.locked, net=net, funding=fee,
-                                  inverse=pool.client.inverse, closeable=0 < s.observed <= pool.now <= s.observed+60))
+            positions.append(
+                dict(
+                    address=p.address,
+                    series=p.series,
+                    quantity=p.quantity,
+                    premium=s.maximum * p.quantity - p.locked,
+                    net=net,
+                    funding=fee,
+                    inverse=pool.client.inverse,
+                    settlement_token=pool.client.token_label,
+                    collateral_decimals=pool.client.decimals,
+                    closeable=0 < s.observed <= pool.now <= s.observed + 60,
+                )
+            )
     return {
         "wallet": wallet,
         "lamports": b.lamports if b else 0,
+        "token_balances": balances,
         "wrapped_sol": covered.token_balance(m, buyer, WRAPPED_SOL_MINT) if listings(m) else 0,
         "cash": int.from_bytes(t.data[64:72], "little") if t else 0,
         "positions": positions,
@@ -283,9 +309,13 @@ def prepare_trades(wallet, legs):
         raise HTTPException(422, "Combine quantities for the same series")
 
     @lru_cache(maxsize=None)
+    def pools_snapshot(side):
+        return read_pool(m, side)
+
+    @lru_cache(maxsize=None)
     def snapshot(side):
         if side:
-            pool = read_pool(m, side)
+            pool = pools_snapshot(side)
             return pool.client, pool.series, pool.now, pool.capacity
         now, free, _, rows = view_rows(m)
         return m.client, {s.address: s for s in rows}, now, lambda s: s.capacity(now, free)
@@ -317,11 +347,20 @@ def prepare_trades(wallet, legs):
                 closes.append(ensure_ata(buyer, buyer, c.mint))
                 close_mints.add(c.mint)
             closes.append(c.close(key, pk, buyer, leg.minimum_net))
-            if side == "call":
+            if c.mint == WRAPPED_SOL_MINT:
                 sol_close_minimum += leg.minimum_net
         else:
             if not side and s.symbol == "SOL" and listings(m):
                 raise HTTPException(409, "Select a series backed by the SOL pilot vaults")
+            if side and side in getattr(m, "config", {}).get("prop_pools", {}):
+                pool = pools_snapshot(side)
+                if pool.state.live >= 8:
+                    raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
+            elif any(
+                spec["market"] == s.symbol
+                for spec in getattr(m, "config", {}).get("prop_pools", {}).values()
+            ):
+                raise HTTPException(409, "Select a maker inventory series")
             if leg.revision != s.revision or leg.quantity > capacity(s):
                 raise HTTPException(409, "Quote expired or insufficient maker capacity")
             pair = Keypair()
@@ -334,7 +373,7 @@ def prepare_trades(wallet, legs):
                     c.open(key, pk, buyer, s.revision, leg.quantity),
                 ]
             )
-            if side == "call":
+            if c.mint == WRAPPED_SOL_MINT:
                 call_client = c
                 wrap_required += leg.quantity * s.ask
         positions.append(str(pk))
@@ -365,36 +404,74 @@ def prepare_strategy(t: StrategyTicket):
     return {**packet, "positions": positions}
 
 
-def faucet_state(wallet):
+def faucet_assets(m):
+    return {
+        "USDA": dict(mint=str(m.client.mint), decimals=6, amount=1_000_000_000),
+        **getattr(m, "config", {}).get("faucets", {}),
+    }
+
+
+@router.get("/faucet-assets")
+def available_faucets():
+    return faucet_assets(market())
+
+
+def faucet_state(wallet, asset="USDA"):
     owner = public_key(wallet)
     if not owner.is_on_curve():
         raise HTTPException(422, "A signing wallet is required")
     m = market()
-    c = m.client
-    mint, receipt, clock = m.rpc.get_multiple_accounts(
-        [c.mint, faucet.receipt_address(c, owner), CLOCK]
+    spec = faucet_assets(m).get(asset)
+    if not spec:
+        raise HTTPException(404, "Unknown faucet asset")
+    c = CappedOptions(PROGRAM, m.client.vault, public_key(spec["mint"]))
+    legacy = asset == "USDA"
+    mint, receipt, clock, quota = m.rpc.get_multiple_accounts(
+        [c.mint, faucet.receipt_address(c, owner, legacy=legacy), CLOCK, faucet.quota_address(c)]
     ).value
-    authority = faucet.mint_authority(mint)
+    authority = faucet.mint_authority(mint, spec["decimals"])
     ready = faucet.enabled(c, m.rpc.get_account_info(authority).value)
     now = Clock.from_bytes(clock.data).unix_timestamp
-    status = dict(enabled=ready, now=now, next_claim_at=faucet.next_claim_at(c, receipt))
-    return m, owner, authority, receipt, status
+    next_time = faucet.next_claim_at(c, receipt)
+    if quota:
+        import struct
+
+        data = owned(quota)
+        if len(data) != 80 or data[:8] != (7).to_bytes(8, "little") or data[8:40] != bytes(c.mint):
+            raise HTTPException(503, "Invalid faucet configuration")
+        amount, cap, day, issued, old_seed = struct.unpack_from("<5Q", data, 40)
+        ready = ready and amount == spec["amount"] and bool(old_seed) == legacy
+        if day == now // 86400 and issued + amount > cap:
+            next_time = max(next_time, (day + 1) * 86400)
+    elif not legacy or "USDA" in m.config.get("faucets", {}):
+        ready = False
+    return (
+        m,
+        c,
+        owner,
+        authority,
+        receipt,
+        quota is not None,
+        dict(enabled=ready, now=now, next_claim_at=next_time),
+    )
 
 
 @router.get("/faucet/{wallet}")
-def faucet_status(wallet: str):
-    return faucet_state(wallet)[-1]
+def faucet_status(wallet: str, asset: str = "USDA"):
+    return faucet_state(wallet, asset)[-1]
 
 
 @router.post("/faucet/{wallet}")
-def prepare_claim(wallet: str):
-    m, owner, authority, receipt, status = faucet_state(wallet)
+def prepare_claim(wallet: str, asset: str = "USDA"):
+    m, c, owner, authority, receipt, capped, status = faucet_state(wallet, asset)
     if not status["enabled"]:
-        raise HTTPException(503, "USDA faucet is unavailable")
+        raise HTTPException(503, f"{asset} faucet is unavailable")
     if status["now"] < status["next_claim_at"]:
-        raise HTTPException(429, "This wallet has already claimed USDA in the last 24 hours")
+        raise HTTPException(429, "Wallet cooldown or daily faucet limit reached")
     rent = m.rpc.get_minimum_balance_for_rent_exemption(faucet.RECEIPT_SIZE).value
-    ixs = faucet.claim_instructions(m.client, owner, authority, receipt, rent)
+    ixs = faucet.claim_instructions(
+        c, owner, authority, receipt, rent, legacy=asset == "USDA", capped=capped
+    )
     block = m.rpc.get_latest_blockhash().value
     tx = Transaction.new_unsigned(Message.new_with_blockhash(ixs, owner, block.blockhash))
     simulation = m.rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value
@@ -418,10 +495,19 @@ async def history(wallet: str):
         m = market()
         vaults = [str(m.client.vault), *(v["vault"] for v in listings(m).values())]
         history = []
-        call_vault = listings(m).get("call", {}).get("vault")
+        clients = {spec["vault"]: pool_client(m, key) for key, spec in listings(m).items()}
         for vault in vaults:
             records = await wallet_history(db, vault, str(buyer))
-            history.extend(dict(record, inverse=vault == call_vault) for record in records)
+            client = clients.get(vault)
+            history.extend(
+                dict(
+                    record,
+                    inverse=bool(client and client.inverse),
+                    settlement_token=client.token_label if client else "USDA",
+                    collateral_decimals=client.decimals if client else 6,
+                )
+                for record in records
+            )
         return sorted(history, key=lambda r: (r["slot"], r["tx_order"], r["ix"]), reverse=True)
 
 

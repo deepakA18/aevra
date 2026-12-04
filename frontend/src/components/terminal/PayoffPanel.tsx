@@ -1,6 +1,7 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { PayoffPreview } from "./Charts";
 import {
+  currency,
   settlement,
   entryBreakeven,
   fmt,
@@ -74,7 +75,7 @@ function Greeks({ row, quantity, analytics }: Props) {
       </dl>
       <p className="note">
         Long {quantity} {quantity === 1 ? "contract" : "contracts"}, based on{" "}
-        {observed ? "the series observation" : analytics?.model_source === "oracle" ? "the Phoenix oracle estimate" : "the indicative hourly close"}
+        {observed ? "the series observation" : analytics?.model_source === "mark" ? "the Phoenix mark estimate" : analytics?.model_source === "oracle" ? "the Phoenix oracle estimate" : "the indicative hourly close"}
         {timestamp ? " at " + localTime(timestamp) : ""}
       </p>
       <p className="note">
@@ -94,7 +95,8 @@ function ContractInfo({ row, analytics, now }: Omit<Props, "quantity">) {
     ["Strike", "$" + fmt(row.strike)],
     ...(row.cap ? [["Call ceiling", "$" + fmt(row.cap)]] : []),
     ["Expiry", "None"],
-    ...(row.inverse ? [["Settlement", "Wrapped SOL"], ["Call upside (USD)", "Uncapped"]] : []),
+    ...(row.inverse ? [["Settlement", currency(row)], ["Call upside (USD)", "Uncapped"]] : []),
+    ["Settlement reference", row.prop ? "Phoenix Perps Mark" : "Phoenix oracle"],
     ["Underlying reference", observed ? "$" + price(spot) : "—"],
     ["Last mark", observed ? "$" + fmt(row.mark) : "—"],
     [
@@ -105,11 +107,11 @@ function ContractInfo({ row, analytics, now }: Omit<Props, "quantity">) {
     ],
     [
       "Gross close / contract",
-      observed ? settlement(row.native_close ?? grossClosePrice(row), row.inverse) : "—",
+      observed ? settlement(row.native_close ?? grossClosePrice(row), row) : "—",
     ],
     [
       "Last ask / contract",
-      observed && row.revision ? settlement(row.native_ask ?? row.ask, row.inverse) : "—",
+      observed && row.revision ? settlement(row.native_ask ?? row.ask, row) : "—",
     ],
     [
       "Move to breakeven",

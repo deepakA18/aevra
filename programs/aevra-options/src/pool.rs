@@ -1,4 +1,4 @@
-//! SOL pilot. Share prices include each live position's current, funded redemption value.
+//! Versioned maker inventory and the original SOL share pools.
 use super::*;
 use bytemuck::Pod;
 
@@ -40,7 +40,9 @@ pub fn is_pool(a: &A) -> Result<bool> {
     Ok(a.try_borrow()?.get(..8) == Some(&Pool::TAG.to_le_bytes()))
 }
 pub fn capital(a: &A, program: &Address) -> Result<Vault> {
-    if is_pool(a)? {
+    if is_prop(a)? {
+        Ok(PropPool::read(a, program)?.capital)
+    } else if is_pool(a)? {
         Ok(Pool::read(a, program)?.capital)
     } else {
         Vault::read(a, program)
@@ -51,6 +53,18 @@ pub fn inverse(v: &Vault) -> bool {
 }
 
 pub fn record_trade(program: &Address, a: &mut A, v: &Vault, opening: bool) -> ProgramResult {
+    if is_prop(a)? {
+        let mut pool = PropPool::read(a, program)?;
+        if opening {
+            require(pool.live < MAX_POSITIONS, Error::Custom(6004))?;
+            check_utilization(v)?;
+            pool.live += 1;
+        } else {
+            pool.live = pool.live.checked_sub(1).ok_or(Error::InvalidAccountData)?;
+        }
+        pool.capital = *v;
+        return pool.write(a);
+    }
     if !is_pool(a)? {
         return v.write(a);
     }
@@ -204,7 +218,7 @@ pub fn process(op: u8, program: &Address, accounts: &mut [A], args: &[u8]) -> Pr
 }
 
 // The first 16 pubkey bytes encoded as 32 lowercase hex characters.
-fn member_seed(key: &Address) -> [u8; 32] {
+pub fn member_seed(key: &Address) -> [u8; 32] {
     let mut seed = [0; 32];
     let hex = b"0123456789abcdef";
     for (i, &b) in key.as_ref()[..16].iter().enumerate() {
@@ -266,4 +280,109 @@ fn move_shares(op: u8, program: &Address, accounts: &mut [A], args: &[u8]) -> Pr
     }
     v.write(pool)?;
     m.write(member)
+}
+
+// The mint and per-market signed observation feed are the mint and publisher
+// fields in the common Vault header. No member accounts or share liabilities.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct PropPool {
+    pub capital: Vault,
+    pub market_id: state::Key,
+    pub live: u64,
+    pub asset: u64,
+    pub decimals: u8,
+    pub is_call: u8,
+    padding: [u8; 6],
+}
+impl State for PropPool {
+    const TAG: u64 = 6;
+}
+
+pub fn is_prop(account: &A) -> Result<bool> {
+    Ok(account.try_borrow()?.get(..8) == Some(&PropPool::TAG.to_le_bytes()))
+}
+
+pub fn check_utilization(v: &Vault) -> ProgramResult {
+    let locked = u128::from(v.locked_usdc);
+    require(
+        100 * locked <= 85 * (locked + u128::from(v.free_usdc)),
+        Error::Custom(6005),
+    )
+}
+
+pub fn init_prop(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+    let [pool, desk, maker, mint, feed, payer, system] = accounts else {
+        return Err(Error::NotEnoughAccountKeys);
+    };
+    let [asset, side] = words(args)?;
+    let desk_state = Vault::read(desk, program)?;
+    signer(maker)?;
+    key(maker, &desk_state.maker)?;
+    signer(payer)?;
+    require(
+        system.address() == &pinocchio_system::ID && asset < 10 && side <= 1,
+        Error::InvalidArgument,
+    )?;
+    let token = Mint::from_account_view(mint)?;
+    let decimals = token.decimals();
+    require(
+        token.is_initialized()
+            && !token.has_freeze_authority()
+            && decimals <= state::MAX_DECIMALS
+            && feed.address() != maker.address()
+            && if side == 0 {
+                mint.address().as_array() == &desk_state.mint && decimals == 6
+            } else {
+                mint.address().as_array() != &desk_state.mint
+            },
+        Error::InvalidArgument,
+    )?;
+    let market_id = Address::find_program_address(
+        &[b"market", desk.address().as_ref(), &[asset as u8]],
+        program,
+    )
+    .0;
+    let side_seed = [side as u8];
+    let seeds: [&[u8]; 4] = [
+        b"pool",
+        market_id.as_ref(),
+        mint.address().as_ref(),
+        &side_seed,
+    ];
+    let (expected, bump) = Address::find_program_address(&seeds, program);
+    require(pool.address() == &expected, Error::InvalidSeeds)?;
+    let bump = [bump];
+    let signer_seeds: [Seed; 5] = [
+        seeds[0].into(),
+        seeds[1].into(),
+        seeds[2].into(),
+        seeds[3].into(),
+        (&bump).into(),
+    ];
+    pinocchio_system::create_account_with_minimum_balance_signed(
+        pool,
+        size_of::<PropPool>(),
+        program,
+        payer,
+        None,
+        &[Signer::from(&signer_seeds)],
+    )?;
+    PropPool {
+        capital: Vault {
+            tag: PropPool::TAG,
+            maker: desk_state.maker,
+            mint: mint.address().to_bytes(),
+            publisher: feed.address().to_bytes(),
+            free_usdc: 0,
+            locked_usdc: 0,
+        },
+        market_id: market_id.to_bytes(),
+        live: 0,
+        asset,
+        decimals,
+        is_call: side as u8,
+        padding: [0; 6],
+    }
+    .write(pool)
 }

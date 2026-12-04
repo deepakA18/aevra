@@ -12,6 +12,7 @@ pinocchio = { version = "=0.11.2", features = ["cpi"] }
 pinocchio-token = "=0.6.0"
 solana-address = { version = "=2.9.1", features = ["sha2"] }
 bytemuck = { version = "1.25", features = ["derive"] }
+pinocchio-system = "0.6"
 
 # Native builds derive PDAs locally. The SBF build uses the runtime syscall.
 [target.'cfg(not(target_os = "solana"))'.dependencies]

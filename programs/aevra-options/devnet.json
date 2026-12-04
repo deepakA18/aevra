@@ -194,5 +194,226 @@
         "CirC68zWpx88fXDWmQXTCWTWUMvxus4MGUeLkf6v6wZg"
       ]
     }
+  },
+  "faucets": {
+    "USDA": {
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "amount": 1000000000,
+      "decimals": 6
+    },
+    "tBTC": {
+      "mint": "AcfnQZaEfpLdRNjN1J964GDP4kviLau9Bn5p8mZxxBpC",
+      "amount": 10000000,
+      "decimals": 8
+    },
+    "mETH": {
+      "mint": "CWZN42mAMKfpXG2axj47KUMoJ4rygRaFbbs1DJxVZz5S",
+      "amount": 100000000,
+      "decimals": 8
+    },
+    "mGOLD": {
+      "mint": "CD1fbrbtR1riEUUxhGyETjij41bmWsU6MzLRMrKY4JNT",
+      "amount": 1000000,
+      "decimals": 6
+    },
+    "mNVDA": {
+      "mint": "4VVeBmCcqzcfAG4CRydd5PopKgRL7MAzDoyZEXXnwmpw",
+      "amount": 1000000,
+      "decimals": 6
+    }
+  },
+  "prop_pools": {
+    "BTC:call": {
+      "vault": "ENgC9Sb5ErTpR7xciyhUTtNDragpWH2U5KkxouKngW8T",
+      "mint": "AcfnQZaEfpLdRNjN1J964GDP4kviLau9Bn5p8mZxxBpC",
+      "feed": "6HuVJC9Fotg16nJXcBBqS6kvZ5iB2tEzcKEEEaYzGJgj",
+      "market": "BTC",
+      "side": "call",
+      "decimals": 8,
+      "series": [
+        "J74bBEy9QNjRy7VjmKNQx5tj78BNwfBdxRBKkCxW6AUZ",
+        "EtSv7CoYL2fYJZM1WrZsn5RYRJUtSvhEGCGrFut89yzs",
+        "3TmWkPcbvayb5TgMvQeH319VsXuyFLUNgaUpTLH7PcDp"
+      ]
+    },
+    "BTC:put": {
+      "vault": "78MmFfRUYYnR3wRriQEvUR3H3pZhE9y6TfRspCGmykno",
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "feed": "6HuVJC9Fotg16nJXcBBqS6kvZ5iB2tEzcKEEEaYzGJgj",
+      "market": "BTC",
+      "side": "put",
+      "decimals": 6,
+      "series": [
+        "2sRBMv2DiVRrTAZHfLAMpzZRMgcpMsyKLUUNJFUWSdHd",
+        "C83tgzE1xe6FAKgF8JH6fwYM2Go6bHu9UDqf37Cw5Urt",
+        "2SFSBUAPeYseYKzmcWBd4eJUUXHXRoSJnmfevNBJP3ZH"
+      ]
+    },
+    "SOL:call": {
+      "vault": "HXaq4QDGM6S5eYwR8HTft6RK6jbgusM2YTV1sLUPybmG",
+      "mint": "So11111111111111111111111111111111111111112",
+      "feed": "7n2ed7v3CDVqZMK1DCS5TUxK4aGeZfT5hp8CXriR87K5",
+      "market": "SOL",
+      "side": "call",
+      "decimals": 9,
+      "series": [
+        "7kvR5FCFRiu7eMajzKzfXhU5Hw9zJ1W1K8jhC5SNBdj1",
+        "DsC6QDchFwztYRejfeXrPoZcF6zr9j21i8S5dfKE4Ukg",
+        "5gCJrvupa1UKNUERJEtSu2d4LMSCDxis4Rmoyfb6SP6n",
+        "FrBcF1iscafL3USphb8FnCgscvNm8s3WhpTiZ6AUiGWn",
+        "L6TrWmvgt9iKB3ikvSUi2PprC9rvtkTAfNdJob93FkQ",
+        "EJNwcnAymdFmivunejgFc5w4opst9T8LVHzkbCwkUYwc",
+        "FysaoKyQrfziekNmCANFPPpn1W3WspkBwSdJKqsyNAmQ",
+        "21rh3ibSdF7ZF8UYeuSsbPdyMRkJr2GfNkn3BxeMjgK8",
+        "F3edxrpKkQg4rwzNwnUSRw2QjpvpDMyc2AUaMp1zUHzG",
+        "DEyYSGMHzqEN2pboq77M7xBAKcWBHfXrziTuJx6K15tV",
+        "5iHzgjeB2P6xfUUGYMspqMyAtKnfqs6XpUXKcpYnVpNn",
+        "AAoQPSNXQwnQT54Ehu1P3NxAnLUKahKeJgK1Q7XcSVbW",
+        "2UW6vsinLcjWMFSjzMe6th8brCWMiR94SYHuUQDaM2WU",
+        "6D7SG5gGbfHKyZgvJJwJTT8ZjQM39buH1n2DtLJZtzry",
+        "HjzrjxsPrXDtEKyXy7MuZVE6Lf6bZUMSiHuQZBRcDXD6",
+        "BMFD2iG8462o9no6idfZ5A3NqXuJJTHCyjjk39S1Lar8",
+        "9srWYjc8LRAWfAA9vYgAE3iaM5Bs7eqY4435oumhgdtK",
+        "B5gcmF9YFBgYZXuZLnekDue9h89eimArdtXqqs8izcQy",
+        "2ZdgeerKSTGcggqhg9dVxXQegZ4QR7RGHVNUQdpgHZNx",
+        "FSbWjG1FbgQjkHMeSRSun9yZFRvDoR3sM1Woo9iCzQhE",
+        "G8jGeJdxctvoZVLF7DQdSYTLwqYGp4nAKRBbKJnV9TTQ",
+        "2wTutSzjVA6DWcNUt8jNC1tMnwXL9oYV5VmtvH9znqXQ",
+        "CRkStu8kbczGyfFxGjAk8esWeBBjdzwj5LfxidFpQRX2",
+        "GoXChj5o7q8kqu85PRwmMn6tMXmj5GS4bCDYko8CtH1t",
+        "82BTNgbmnhe23GkBuWz3qeSna3ywU4pGoLs252NYQ3Lt",
+        "2QEU5uwDi2vhowC5fPtCSXtwD7zKLMPjBYvJxGZ65S13",
+        "31WxK4VuZH4pixk4LsTb9eypmvYDkEtmGeZfoT2te9g7",
+        "BzUzqQUDED8MFzSvoPr6rG4yJWjZNSihNV9qbUsqRN1a",
+        "FdWyHxGY382Drb2ij1btGXLjyGNnt6PgYDueP4Hy3KLv",
+        "Em3QGwUor4otf8n5NvNRsimu6fJ3CMN8rzDjfGLXViuc",
+        "EFa9TVVBGqoR4ueRmD3UBymL9XKXLQxaFfLZHHpbbFRw",
+        "FGfn2uvZMuFDASMYdKAMY7xv6MAJQcDdAxBovxK2gVvx",
+        "3pyvWg5ddwtv3hmG2n3CkZiQ2XPFaaf4Jq2ShuvVWdNT",
+        "8poGAamxtsasje5iTZnc6uGbARPEnEEvLtRTCGX4dzzy",
+        "76nTQ6ZKR1s23sKDqW4SuCBj1qtUyr4c2ZexYBJbKp4a",
+        "FJFZpcHoAod9eTymb6MSmnvSvKoNJCL8f8VvVMpJqtH8",
+        "FvWUuN32YGbYYeMFjGR7MMJWGmpfmgwWm6NQhTjVvGDX",
+        "3EEg4VSdPWZfXs6mTDZkJ6sG9T8moAnEF2pQK2NrFN7S",
+        "FkLuwAvaM6pQPACoZHdinzY4oxTUf7CpTFbo3cmmzAgc",
+        "5gxm1GQii2G4VXr8x22C8JAQs6RoWpQnnczMJEwWdMji"
+      ]
+    },
+    "SOL:put": {
+      "vault": "3PH4y1qYP8e9NLkr1k5qkJEkK4YR4zJdb1tpAQtzcmjf",
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "feed": "7n2ed7v3CDVqZMK1DCS5TUxK4aGeZfT5hp8CXriR87K5",
+      "market": "SOL",
+      "side": "put",
+      "decimals": 6,
+      "series": [
+        "FwdGJ23t6XT33d36iMzN5wGykMyqoLK9TWttRYCe5xmw",
+        "CjTnnQ2je7avdS4eRXirG7gsfhJ7Y9e4RuvaYM3eceEK",
+        "2GE9moX4CmbA6A9bAWhR6WTsshzC6YEMMKsikTWZVRUz",
+        "8N4oDStWmQA472Ed5189wEcX3GsKSf6s5PPg2jkEF3V9",
+        "CZZmNms2vNV57EsTEW3Eg3vLmQuijPJCwf3mJQ2jZoAe",
+        "A9broB1EwPWKtePhTBHdvyuPBASjB2k1NViQ1L1XGiMH",
+        "4vzk5u5VyiKux6nZmJobQdrcmCoQp2k9L66JvZmBuS2v",
+        "9qiWkeidDe7g7CFNy39NPrnqLUiBNNdmGG7gKh9nfCmg",
+        "DWv2oNeFP8Ze3k5ermKB7Ssm7aX2aLBsRrpA4eziPdg8",
+        "FUDe3ys2bPepFKuYCZrxiC2DcdG1wA2dkU4HdrSeagDR",
+        "3fqFcs9DngJS5FZxEpJqDxn1C5GrdvBDpLUBnSWrmaWH",
+        "EgQeLsFz4QVN6s3Nrknn2R2whP52aj9vZ1Y5BCD2CD8q",
+        "4U5AKw1jkNEREAbbT6LTqmsrTp1TRCT22a8Jid1hZ9P9",
+        "BN4depfZzGbZ4WwsuU5JNwCL622R8oTBnujSjPG1m3A1",
+        "ErfndnbzFqHNTWzMGU1MHw8uJvX1v6oLnA9bTTD56g27",
+        "CkCd8ddQ9X1yttbYKirKaP9rSHaBoJ94DmVsmQDZVrJ9",
+        "5eo6NxYMVA6oTeCahwSodqYPKXwTwJHK1EciKozpR3JX",
+        "FKrutGJMAHAupUJLUbMyTzPVoBrwZCv8Yj62hRs7jDQ4",
+        "6VPCV9KM3XQomxiX659sijwgD7t5PT9oSa8x9EY9GzFH",
+        "569gAjHjpwmbUBGaLhDoPArxncYifK3RjFFTddxsCpFi",
+        "HmLVdyuV24XgE7YaVqyaraAgGzvxPoGNtjL2aBieYhhh",
+        "5nESQz9w13FaJ7o8EYb2ZgwPyh4iSHdoQYdKjoDqeFqw",
+        "2eyJ8srUrSmZkMDh29stXra72gVbvrQzgeJXjeW2D5HF",
+        "J4FmBtxARegNfTqULH7tN9pHevXUhJAn3YdQeSwZ7FHA",
+        "FVj4TwXTEwGCpco7chp7aXQeFx2m5QavQx323vdePofz",
+        "8vZkcoDsWqgaKfprBHFEnnbQLsLax937uEkyzXAX5Xyo",
+        "Eqp6sKgPyzmRmcbrwtDP8af97rhqkv1Ehbx8fUjvr28J",
+        "B4HXK7YzsjhVGDCUftpSy2KKVrsXCs5U8k8qnns9kf8F",
+        "FCkirY1PwX1UXJehLzEvmUsms6cujGp2NYXthu4qFYqs",
+        "DMVmMeGmeZptJvkcN7Drbn45N5uKRkBVTs3bN2zfszKw",
+        "JuA3ba4yeHfAHcgdX5EEjz6zJsXor3NniEqDzBJamkL",
+        "53BApEJZ7BAxS3caruwNiiiSwEUYJmLdxx86dqY6a1zG",
+        "DCs5yND1hhEBXKHWJmzbhahfSWDc8ji8QGuceVEJu9Bz",
+        "54PviMhrDdrvyT4NibHaSYw7RRmqXA7s5UTahRTcSxuE",
+        "35fVUuhztcSzCMyuHT7ns9h4wHbq5rvdQHNhU2rueoqt",
+        "2iuAqYjsYqNhvcwLHXdCxFn73bbHqMhY5UT7vmsRcvq2",
+        "82z6M54aUvLRRmeseg2dgms6LduPHGvv6wNDhFPHJGHf",
+        "G5WWN8iziXrr8bwYgmp6pAs3UobyNRPQN3FQbJGbmKBT",
+        "DputcC7JqZXbCKYM8drC452VwKJ7oubyoFi4DayU89bw",
+        "6qt2iVrext8hgP9Hfs5sTA6iPDxJdsfJGb5Q7WBMtpTu"
+      ]
+    },
+    "ETH:call": {
+      "vault": "DxH3fgcWt3KJFtbc4QWVHvGto4HWcsZi39z1PAzTeByS",
+      "mint": "CWZN42mAMKfpXG2axj47KUMoJ4rygRaFbbs1DJxVZz5S",
+      "feed": "6ChWxveNCkoHXC4fXGNXgmH9FSFdrydrctSPb1tmB25Y",
+      "market": "ETH",
+      "side": "call",
+      "decimals": 8,
+      "series": [
+        "bCN812zXoppjnucn76AihsCT8Unb2ixLFDPztzeUVKe"
+      ]
+    },
+    "ETH:put": {
+      "vault": "6zganuBFXG6FVEkTUhV83fWXt9K3qqn3w5ezjFfJpnAn",
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "feed": "6ChWxveNCkoHXC4fXGNXgmH9FSFdrydrctSPb1tmB25Y",
+      "market": "ETH",
+      "side": "put",
+      "decimals": 6,
+      "series": [
+        "3UPV25RB9HvL7cXmbEhBBhtNjCPxdAys5qMjVEATysea"
+      ]
+    },
+    "GOLD:call": {
+      "vault": "AnoUdAG7DJjFjcYFwA66bexgqJVX8XcmvcgfLKYSPDJD",
+      "mint": "CD1fbrbtR1riEUUxhGyETjij41bmWsU6MzLRMrKY4JNT",
+      "feed": "8RZuZLpUt6RWY5HSA3ufRQgj7VifNRSC5vmDKMR1h5Hh",
+      "market": "GOLD",
+      "side": "call",
+      "decimals": 6,
+      "series": [
+        "8tanVFpK17FEbPuDbGmHQC5FZZKEfYtZxJjco8xRSH3U"
+      ]
+    },
+    "GOLD:put": {
+      "vault": "6Ybdcx2F5GSbBJuGRR4n2z4pKXcnwDBDGxFtnvzPdSoU",
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "feed": "8RZuZLpUt6RWY5HSA3ufRQgj7VifNRSC5vmDKMR1h5Hh",
+      "market": "GOLD",
+      "side": "put",
+      "decimals": 6,
+      "series": [
+        "H1GjpamGYzZF5ikjZ6acEQYMw1taiobsJCMfAfj8TSqA"
+      ]
+    },
+    "NVDA:call": {
+      "vault": "2YSgWzFSnWNoJtKDmWyqYzPaaUjq4m72ssVBFw8LUWeV",
+      "mint": "4VVeBmCcqzcfAG4CRydd5PopKgRL7MAzDoyZEXXnwmpw",
+      "feed": "ACJCgjDcoCtGhxoLZwvGe7k9opVZ7sEMKrQGHUk1mMLt",
+      "market": "NVDA",
+      "side": "call",
+      "decimals": 6,
+      "series": [
+        "J45FMe2r3JimL7AMcGWdYqz4EVoS8t996pBQrkZTzPM"
+      ]
+    },
+    "NVDA:put": {
+      "vault": "2HvqGz3TKr58kmtryjuTa4nfdnHrdyZpxR2jUopBeRDH",
+      "mint": "AeSnf3okvT6oy8BDWpYQFM3cYpfuK9EQwHmtzEhQ1SVj",
+      "feed": "ACJCgjDcoCtGhxoLZwvGe7k9opVZ7sEMKrQGHUk1mMLt",
+      "market": "NVDA",
+      "side": "put",
+      "decimals": 6,
+      "series": [
+        "3xuKc1y325cyq4sxd1v3uypLCAbztc77i7QmiHsAH8N6"
+      ]
+    }
   }
 }

@@ -99,7 +99,8 @@ def send(rpc, payer, ixs, *signers):
     block = rpc.get_latest_blockhash().value
     tx = Transaction.new_signed_with_payer(ixs, payer.pubkey(), [payer, *signers], block.blockhash)
     sig = rpc.send_raw_transaction(
-        bytes(tx), opts=TxOpts(skip_preflight=False, preflight_commitment="confirmed")
+        bytes(tx),
+        opts=TxOpts(skip_preflight=False, preflight_commitment="confirmed", skip_confirmation=True),
     ).value
     status = rpc.confirm_transaction(sig, commitment="confirmed", sleep_seconds=1.5).value[0]
     if not status or status.err:
@@ -107,7 +108,7 @@ def send(rpc, payer, ixs, *signers):
     return str(sig)
 
 
-def phoenix(symbol):
+def phoenix(symbol, *, mark=False):
     gateway = os.getenv("PHOENIX_GATEWAY_URL", "http://127.0.0.1:8091").rstrip("/")
     r = httpx.get(f"{gateway}/v1/markets/{symbol}", timeout=6)
     r.raise_for_status()
@@ -119,7 +120,7 @@ def phoenix(symbol):
         or not 0 <= time.time() * 1000 - snap["timestamp_ms"] <= 60000
     ):
         raise ValueError("Invalid or stale Phoenix snapshot")
-    spot = round(snap["oracle_price_usd"] * USDC)
+    spot = round(snap["mark_price_usd" if mark else "oracle_price_usd"] * USDC)
     if spot <= 0:
         raise ValueError("Expected positive oracle")
     return spot, snap["timestamp_ms"] // 1000
@@ -291,7 +292,10 @@ def enable_faucet(args):
     payer, maker = worker_key("PAYER", args.payer), worker_key("MAKER", args.keys / "maker.json")
     authority = faucet.mint_authority(m.rpc.get_account_info(c.mint).value)
     if faucet.enabled(c, m.rpc.get_account_info(authority).value):
-        return f"USDA faucet already enabled: {authority}"
+        from engine.prop_inventory import ensure_quota
+
+        ensure_quota(m, c, authority, maker, payer, 1000 * USDC, True)
+        return f"USDA faucet enabled: {authority}"
     if authority != maker.pubkey():
         raise ValueError("Configured maker must be the current mint authority")
     multisig = Keypair()
@@ -313,6 +317,20 @@ def enable_faucet(args):
             )
         ),
     ]
+    from engine.prop_inventory import prefund
+
+    setup += prefund(m.rpc, payer.pubkey(), faucet.quota_address(c), 80)
+    setup.append(
+        faucet.configure(
+            c,
+            multisig.pubkey(),
+            maker.pubkey(),
+            payer.pubkey(),
+            1000 * USDC,
+            100000 * USDC,
+            legacy=True,
+        )
+    )
     # Refuse to hand over authority unless the deployed code can actually claim.
     receipt = m.rpc.get_account_info(faucet.receipt_address(c, payer.pubkey())).value
     rent = m.rpc.get_minimum_balance_for_rent_exemption(faucet.RECEIPT_SIZE).value
@@ -445,7 +463,10 @@ def tick(m, payer, maker, publisher, cache, symbols):
                     mark = max(s.mark, s.intrinsic())
                 if not s.cap or spot < s.cap:
                     ask, size = inventory_quote(mark, s.maximum, delta, book_delta, held[s.address])
-                    if symbol == "SOL" and getattr(m, "config", {}).get("covered"):
+                    if (symbol == "SOL" and getattr(m, "config", {}).get("covered")) or any(
+                        pool["market"] == symbol
+                        for pool in getattr(m, "config", {}).get("prop_pools", {}).values()
+                    ):
                         # Continue publishing for legacy holders while moving new fills to LP pools.
                         size = 0
                     capacity = quote_capacity(s.strike, s.cap, ask, free, size)

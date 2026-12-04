@@ -85,13 +85,26 @@ impl State for Series {
 
 // Legacy asset ids are 0..10. Only a covered SOL pool may create this series type.
 pub const INVERSE_SOL: u64 = 10;
-pub const SOL_UNIT: u64 = 1_000_000_000;
+// Versioned inverse series store the collateral precision in the settlement code.
+pub const INVERSE_BASE: u64 = 32;
+pub const MAX_DECIMALS: u8 = 19; // 10^19 fits an SPL u64 balance.
+
 pub const FRESH_SECONDS: u64 = 60;
 const DAY: u128 = 86400;
 impl Series {
+    pub fn inverse_unit(&self) -> Option<u64> {
+        let decimals = match self.asset {
+            INVERSE_SOL => 9, // Deployed SOL series.
+            n if (INVERSE_BASE..=INVERSE_BASE + u64::from(MAX_DECIMALS)).contains(&n) => {
+                n - INVERSE_BASE
+            }
+            _ => return None,
+        };
+        Some(10u128.pow(decimals as u32) as u64)
+    }
     pub fn maximum(&self) -> u64 {
-        if self.asset == INVERSE_SOL {
-            SOL_UNIT
+        if let Some(unit) = self.inverse_unit() {
+            unit
         } else if self.cap == 0 {
             self.strike
         } else {
@@ -99,11 +112,11 @@ impl Series {
         }
     }
     pub fn intrinsic(&self, spot: u64) -> u64 {
-        if self.asset == INVERSE_SOL {
+        if let Some(unit) = self.inverse_unit() {
             if spot <= self.strike {
                 return 0;
             }
-            (u128::from(spot - self.strike) * u128::from(SOL_UNIT) / u128::from(spot)) as u64
+            (u128::from(spot - self.strike) * u128::from(unit) / u128::from(spot)) as u64
         } else if self.cap == 0 {
             self.strike.saturating_sub(spot)
         } else {

@@ -20,7 +20,12 @@ if (retiredPage) {
   window.history.replaceState(window.history.state, '', path);
 }
 
-const isTradingRoute = /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|vaults|faucet))?$/.test(path)
+if (/^\/app(?:\/devnet)?\/vaults$/.test(path) || (isTradingHost && path === "/vaults")) {
+  path = deskPath("Portfolio");
+  window.history.replaceState(window.history.state, "", path + location.search + location.hash);
+}
+
+const isTradingRoute = /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|faucet))?$/.test(path)
   || (isTradingHost && screens.some(screen => deskPath(screen) === (path || '/')));
 
 const paperScreens = new Map<string, 'ticket' | 'portfolio' | 'analysis'>([

@@ -1,4 +1,13 @@
-export type Row = {
+type Collateral = { inverse?: boolean; settlement_token?: string; collateral_decimals?: number };
+export const currency = (contract?: Collateral) => contract?.settlement_token ?? (contract?.inverse ? "SOL" : "USDA");
+export function availableBalance(account: Account, contract: Collateral) {
+  const token = currency(contract);
+  if (token === "SOL") return account.lamports + (account.wrapped_sol ?? 0);
+  return token === "USDA" ? account.cash : account.token_balances?.[token] ?? 0;
+}
+export type Row = Collateral & {
+  prop?: boolean;
+  pool_live?: number;
   covered?: boolean;
   inverse?: boolean;
   native_ask?: number;
@@ -26,7 +35,7 @@ export type Chain = {
   free: number;
   locked: number;
 };
-export type Pos = {
+export type Pos = Collateral & {
   inverse?: boolean;
   address: string;
   series: string;
@@ -40,10 +49,11 @@ export type Account = {
   wallet: string;
   cash: number;
   lamports: number;
+  token_balances?: Record<string, number>;
   wrapped_sol?: number;
   positions: Pos[];
 };
-export type Fill = {
+export type Fill = Collateral & {
   inverse?: boolean;
   signature: string;
   action: string;
@@ -70,7 +80,7 @@ export type Analytics = {
   >;
   series_models?: Record<string, { mark: number; close: number; ask: number | null; greeks: ModelGreeks }>;
   model_spot?: number | null;
-  model_source?: "oracle" | "hourly_close" | null;
+  model_source?: "mark" | "oracle" | "hourly_close" | null;
   indicative_greeks?: Record<string, ModelGreeks>;
   model_time?: number | null;
   symbol: string;
@@ -95,14 +105,30 @@ export const valid = (r: Row, now = Math.floor(Date.now() / 1000)) =>
   now <= Math.min(r.expiry, r.observed + 60);
 export function tradableSeries(chain: Chain | null, symbol: string) {
   const listings = chain?.series.filter(row => row.symbol === symbol) ?? [];
+  if (listings.some(row => row.prop)) return listings.filter(row => row.prop);
   return listings.some(row => row.covered) ? listings.filter(row => row.covered) : listings;
 }
 export const isCall = (r: Row) => Boolean(r.inverse || r.cap);
-export const settlement = (value: number, inverse?: boolean) => inverse
-  ? (value / 1e9).toLocaleString("en-US", {maximumFractionDigits: 9}) + " SOL"
-  : fmt(value, 2) + " USDA";
-export const title = (r: Row) =>
-  r.symbol + " $" + fmt(r.strike) + " " + (isCall(r) ? "Call" : "Put");
+const orderNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+export function formatOrderNumber(amount: number) {
+  if (!Number.isFinite(amount)) return "—";
+  if (amount > 0 && amount < 0.01) return "<0.01";
+  if (amount < 0 && amount > -0.01) return ">-0.01";
+  return orderNumber.format(amount || 0);
+}
+
+export function settlement(value: number, contract?: Collateral, formatAmount?: (amount: number) => string) {
+  const decimals = contract?.collateral_decimals ?? (contract?.inverse ? 9 : 6);
+  const amount = value / 10 ** decimals;
+  if (formatAmount) return formatAmount(amount) + " " + currency(contract);
+  return amount.toLocaleString("en-US", { maximumFractionDigits: contract?.inverse ? decimals : 2 }) + " " + currency(contract);
+}
+export function orderSettlement(value: number, contract?: Collateral) {
+  return settlement(value, contract, formatOrderNumber);
+}
+
+export const title = (r: Row, maximumFractionDigits = 6) =>
+  r.symbol + " $" + fmt(r.strike, maximumFractionDigits) + " " + (isCall(r) ? "Call" : "Put");
 // Older market snapshots carry the settlement inputs but omit the gross close price.
 export function grossClosePrice(r: Row) {
   if (r.gross_close_price != null) return r.gross_close_price;

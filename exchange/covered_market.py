@@ -8,17 +8,30 @@ from solders.sysvar import CLOCK
 from spl.token.constants import WRAPPED_SOL_MINT
 
 from exchange.capped_market import owned
-from exchange.covered_options import MAX_POSITIONS, CoveredClient, CoveredSeries, PoolState
+from exchange.covered_options import (
+    MAX_POSITIONS,
+    CoveredClient,
+    CoveredSeries,
+    Inventory,
+    PoolState,
+    PropClient,
+)
 
 
 @dataclass
 class PoolView:
     client: CoveredClient
-    state: PoolState
+    state: PoolState | Inventory
     now: int
     series: dict[str, CoveredSeries]
 
     def capacity(self, series):
+        if isinstance(self.state, Inventory):
+            return (
+                0
+                if self.state.live >= MAX_POSITIONS
+                else series.capacity(self.now, self.state.available)
+            )
         if (
             self.state.live >= MAX_POSITIONS
             or self.state.head != self.state.tail
@@ -41,11 +54,25 @@ class PoolView:
 
 
 def listings(market):
-    return getattr(market, "config", {}).get("covered", {})
+    config = getattr(market, "config", {})
+    return {**config.get("covered", {}), **config.get("prop_pools", {})}
 
 
 def pool_client(market, side):
     spec = listings(market)[side]
+    if "market" in spec:
+        client = PropClient(
+            market.client.program,
+            market.client.vault,
+            Pubkey.from_string(spec["mint"]),
+            spec["market"],
+            spec["side"] == "call",
+            spec["decimals"],
+            Pubkey.from_string(spec["feed"]),
+        )
+        if str(client.vault) != spec["vault"]:
+            raise ValueError("Unexpected maker pool PDA")
+        return client
     return CoveredClient(
         market.client.program,
         Pubkey.from_string(spec["vault"]),
@@ -57,7 +84,7 @@ def read_pool(market, side):
     c = pool_client(market, side)
     keys = [Pubkey.from_string(key) for key in listings(market)[side]["series"]]
     accounts = market.rpc.get_multiple_accounts([c.vault, CLOCK, *keys]).value
-    state = PoolState.decode(c, owned(accounts[0]))
+    state = (Inventory if isinstance(c, PropClient) else PoolState).decode(c, owned(accounts[0]))
     rows = [CoveredSeries.read(c, key, owned(a)) for key, a in zip(keys, accounts[2:], strict=True)]
     return PoolView(
         c, state, Clock.from_bytes(accounts[1].data).unix_timestamp, {s.address: s for s in rows}

@@ -601,6 +601,8 @@ def test_usda_faucet_rolling_wallet_limit(market):
         ],
         multisig,
     )
+    from solders.system_program import transfer, TransferParams
+    m.send([transfer(TransferParams(from_pubkey=m.payer.pubkey(), to_pubkey=faucet.quota_address(c), lamports=m.vm.minimum_balance_for_rent_exemption(80))), faucet.configure(c, multisig.pubkey(), m.payer.pubkey(), m.payer.pubkey(), 1000 * USDC, 2000 * USDC, legacy=True)])
     assert faucet.mint_authority(m.vm.get_account(c.mint)) == multisig.pubkey()
     assert faucet.enabled(c, m.vm.get_account(multisig.pubkey()))
 
@@ -633,6 +635,9 @@ def test_usda_faucet_rolling_wallet_limit(market):
     m.vm.airdrop(other.pubkey(), 10**8)
     m.send(instructions(other.pubkey()), other)
     assert balance(other.pubkey()) == 1000 * USDC
+    third = Keypair()
+    m.vm.airdrop(third.pubkey(), 10**8)
+    m.send(instructions(third.pubkey()), third, fail=True, error=6006)
     m.time(87399)
     m.send(instructions(buyer), m.buyer, fail=True, error=6003)
     m.time(87400)

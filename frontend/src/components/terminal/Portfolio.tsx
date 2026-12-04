@@ -2,6 +2,7 @@ import { useState } from "react";
 import { BriefcaseBusiness } from "lucide-react";
 import { Modal } from "./Modal";
 import {
+  currency,
   fmt,
   isCall,
   settlement,
@@ -46,11 +47,11 @@ export function History({
               <li key={f.signature + f.position}>
                 <span>
                   {f.action === "buy" ? "Bought" : "Closed"} {f.quantity}{" "}
-                  {s ? s.symbol + (isCall(s) ? " call" : " put") : f.inverse ? "SOL call" : "option"}
+                  {s ? s.symbol + (isCall(s) ? " call" : " put") : f.inverse ? currency(f) + " call" : "option"}
                   <small>Slot {f.slot}</small>
                 </span>
                 <span>
-                  {settlement(f.cash_change, f.inverse ?? s?.inverse)}{" "}
+                  {settlement(f.cash_change, f.settlement_token || f.inverse !== undefined ? f : s)}{" "}
                   <a
                     href={explorer(f.signature)}
                     target="_blank"
@@ -108,10 +109,10 @@ export function Portfolio({
               </strong>
             </div>
           ))}
-          {account?.positions.some(p => p.inverse) && <div>
-            <span>SOL calls after funding</span>
-            <strong>{settlement(account.positions.reduce((n, p) => n + (p.inverse ? p.net : 0), 0), true)}</strong>
-          </div>}
+          {Array.from(new Set(account?.positions.filter(p => p.inverse).map(currency))).map(token => {
+            const held = account!.positions.filter(p => currency(p) === token);
+            return <div key={token}><span>{token} calls after funding</span><strong>{settlement(held.reduce((n,p) => n+p.net,0), held[0])}</strong></div>;
+          })}
         </div>
       )}
       <section className="panel">
@@ -152,13 +153,13 @@ export function Portfolio({
                         {p.quantity} {s?.symbol}
                       </td>
                       <td>
-                        {settlement(p.net, p.inverse)}
+                        {settlement(p.net, p)}
                         {!p.closeable && <small> (last mark)</small>}
                       </td>
                       <td className={pnl > 0 ? "gain" : pnl < 0 ? "loss" : ""}>
-                        {settlement(pnl, p.inverse)}
+                        {settlement(pnl, p)}
                       </td>
-                      <td>{settlement(p.funding, p.inverse)}</td>
+                      <td>{settlement(p.funding, p)}</td>
                       {!compact && (
                         <td title="Funding is collected at close">0</td>
                       )}
@@ -191,12 +192,12 @@ export function Portfolio({
           <p className="instrument">{title(series)}</p>
           <dl className="ledger">
             {[
-              ["Entry premium", settlement(pos.premium, pos.inverse)],
-              ["Gross value", settlement(pos.net + pos.funding, pos.inverse)],
-              ["Accrued funding", settlement(pos.funding, pos.inverse)],
+              ["Entry premium", settlement(pos.premium, pos)],
+              ["Gross value", settlement(pos.net + pos.funding, pos)],
+              ["Accrued funding", settlement(pos.funding, pos)],
               ["Funding paid to date", "0 (collected on close)"],
-              ["Close quote", settlement(pos.net, pos.inverse)],
-              ["Minimum proceeds (1% tolerance)", settlement(floorNet(pos), pos.inverse)],
+              ["Close quote", settlement(pos.net, pos)],
+              ["Minimum proceeds (1% tolerance)", settlement(floorNet(pos), pos)],
             ].map(([k, v]) => (
               <div key={k}>
                 <dt>{k}</dt>
@@ -205,7 +206,7 @@ export function Portfolio({
             ))}
           </dl>
           <p className="note">
-            Settles in {pos.inverse ? "wrapped SOL" : "USDA"}.{" "}
+            Settles in {currency(pos)}.{" "}
             {pos.closeable ? "" : "Awaiting a fresh fixing."}
           </p>
           {fills
@@ -223,7 +224,7 @@ export function Portfolio({
               close(pos);
             }}
           >
-            Close for at least {settlement(floorNet(pos), pos.inverse)}
+            Close for at least {settlement(floorNet(pos), pos)}
           </button>
         </Modal>
       )}

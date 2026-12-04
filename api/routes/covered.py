@@ -9,8 +9,8 @@ from solders.message import Message
 from solders.transaction import Transaction
 from spl.token.instructions import get_associated_token_address as ata
 
-from exchange.covered_market import listings, read_pool
-from exchange.covered_options import MEMBER_SPACE, SOL
+from exchange.covered_market import listings, pool_client, read_pool
+from exchange.covered_options import MEMBER_SPACE, PropClient
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ def market_row(view, s):
     inverse = view.client.inverse
 
     def dollars(value):
-        return value * s.spot // SOL if inverse else value
+        return value * s.spot // 10**view.client.decimals if inverse else value
 
     funding = max(0, s.mark - s.intrinsic())
     return dict(
@@ -43,6 +43,10 @@ def market_row(view, s):
         strike=s.strike,
         cap=0,
         covered=True,
+        prop=isinstance(view.client, PropClient),
+        settlement_token=view.client.token_label,
+        collateral_decimals=view.client.decimals,
+        pool_live=view.state.live,
         inverse=inverse,
         spot=s.spot,
         mark=dollars(s.mark),
@@ -76,11 +80,15 @@ def pack(rpc, payer, ixs, *, signers=(), simulate=False):
         raise HTTPException(409, "Transaction exceeds the Solana packet limit")
     if signers:
         tx.partial_sign(signers, block.blockhash)
-    if (
-        simulate
-        and rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value.err
-    ):
-        raise HTTPException(409, "Simulation failed. Check your balance, queue and current quote.")
+    if simulate:
+        sim = rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value
+        if sim.err:
+            detail = str(sim.err)
+            if "6004" in detail:
+                raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
+            if "6005" in detail:
+                raise HTTPException(409, "Pool utilization limit reached")
+            raise HTTPException(409, "Simulation failed. Check your balance and current quote.")
     return dict(
         transaction=base64.b64encode(bytes(tx)).decode(),
         last_valid_height=block.last_valid_block_height,
@@ -88,25 +96,47 @@ def pack(rpc, payer, ixs, *, signers=(), simulate=False):
 
 
 @router.get("/vaults")
-def vaults(wallet: str | None = None):
+def vaults(wallet: str | None = None, withdrawals_only: bool = False):
     from api.routes.capped import market, public_key
 
     m = market()
     owner = public_key(wallet) if wallet else None
     result = []
-    for side in listings(m):
-        v = read_pool(m, side)
-        c = v.client
-        positions = m.positions(series_keys=v.series) if v.state.live else []
-        nav = v.equity(positions)
+    if withdrawals_only and owner is None:
+        raise HTTPException(422, "A wallet is required for legacy withdrawals")
+    maker_pools = {} if withdrawals_only else m.config.get("prop_pools", {})
+    for key, spec in maker_pools.items():
+        pool = read_pool(m, key)
+        result.append(
+            dict(
+                mode="maker",
+                market=spec["market"],
+                side=spec["side"],
+                currency=pool.client.token_label,
+                decimals=pool.client.decimals,
+                free=str(pool.state.free),
+                locked=str(pool.state.locked),
+                live=pool.state.live,
+            )
+        )
+    for side in m.config.get("covered", {}):
+        c = pool_client(m, side)
         shares, queued, ticket = (
             c.member_state(owner, m.rpc.get_account_info(c.member(owner)).value)
             if owner
             else (0, 0, 0)
         )
+        retiring = f"SOL:{side}" in m.config.get("prop_pools", {})
+        if (withdrawals_only or retiring) and not (shares or queued):
+            continue
+        v = read_pool(m, side)
+        positions = m.positions(series_keys=v.series) if v.state.live else []
+        nav = v.equity(positions)
         result.append(
             dict(
+                mode="legacy",
                 side=side,
+                retiring=retiring,
                 free=str(v.state.free),
                 locked=str(v.state.locked),
                 equity=str(nav) if nav is not None else None,
@@ -128,6 +158,8 @@ def prepare_lp(t: LiquidityTicket):
     owner = public_key(t.wallet)
     if t.side not in listings(m) or not owner.is_on_curve():
         raise HTTPException(409, "Unavailable vault or wallet")
+    if t.action == "deposit" and f"SOL:{t.side}" in m.config.get("prop_pools", {}):
+        raise HTTPException(409, "This legacy pool is accepting withdrawals only")
     v = read_pool(m, t.side)
     c = v.client
     if t.action in ("request", "cancel"):

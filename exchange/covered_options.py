@@ -26,7 +26,7 @@ from spl.token.instructions import (
 )
 
 from engine.capped_pricing import Series
-from exchange.capped_options import CappedOptions, _account
+from exchange.capped_options import ASSETS, CappedOptions, _account
 
 SOL = 10**9
 POOL_SPACE, MEMBER_SPACE = 152, 96
@@ -60,7 +60,7 @@ class CoveredSeries(Series):
             raise ValueError("Invalid covered series")
         (tag,) = struct.unpack_from("<Q", data)
         asset, strike, cap, spot, mark, observed, updated = struct.unpack_from("<7Q", data, 40)
-        if tag != 2 or asset != (10 if client.inverse else 2) or cap or not strike:
+        if tag != 2 or asset != client.series_code or cap or not strike:
             raise ValueError("Invalid SOL pilot terms")
         accrued = int.from_bytes(data[96:112], "little")
         touched, *quote = struct.unpack_from("<5Q", data, 112)
@@ -69,32 +69,68 @@ class CoveredSeries(Series):
         # The versioned client exposes the side explicitly. Legacy cap always stays zero.
         typ = InverseCall if client.inverse else cls
         return typ(
-            str(key), "SOL", strike, 0, spot, mark, observed, updated, accrued, False, *quote
+            str(key),
+            client.symbol,
+            strike,
+            0,
+            spot,
+            mark,
+            observed,
+            updated,
+            accrued,
+            False,
+            *quote,
+            **({"unit": 10**client.decimals} if client.inverse else {}),
         )
 
 
+@dataclass(frozen=True)
 class InverseCall(CoveredSeries):
+    unit: int = SOL
+
     @property
     def maximum(self):
-        return SOL
+        return self.unit
 
     def intrinsic(self):
-        return (self.spot - self.strike) * SOL // self.spot if self.spot > self.strike else 0
+        return (self.spot - self.strike) * self.unit // self.spot if self.spot > self.strike else 0
 
     def capacity(self, now, free):
         if not (
             self.revision
             and 0 < self.observed <= now <= min(self.expiry, self.observed + 60)
-            and self.gross_close_price < self.ask <= SOL
+            and self.gross_close_price < self.ask <= self.unit
         ):
             return 0
-        return min(self.remaining, free // (SOL - self.ask)) if self.ask < SOL else self.remaining
+        return (
+            min(self.remaining, free // (self.unit - self.ask))
+            if self.ask < self.unit
+            else self.remaining
+        )
 
 
 class CoveredClient(CappedOptions):
+    symbol = "SOL"
+
+    @property
+    def decimals(self):
+        return 9 if self.inverse else 6
+
+    @property
+    def series_code(self):
+        return 10 if self.inverse else 2
+
     @property
     def inverse(self):
         return self.mint == WRAPPED_SOL_MINT
+
+    @property
+    def token_label(self):
+        if not self.inverse:
+            return "USDA"
+        if self.mint == WRAPPED_SOL_MINT:
+            return "SOL"
+        return ("t" if self.symbol == "BTC" else "m") + self.symbol
 
     def init_pool(self, desk, maker, publisher):
         return self.ix(
@@ -112,7 +148,7 @@ class CoveredClient(CappedOptions):
         return self.ix(
             3,
             [_account(key, True, True), _account(self.vault), _account(maker, signer=True)],
-            10 if self.inverse else 2,
+            self.series_code,
             strike,
             0,
         )
@@ -193,7 +229,7 @@ class CoveredClient(CappedOptions):
     def fund_wallet(self, owner, amount, wrapped_balance=0):
         destination = ata(owner, self.mint)
         ixs = [ensure_ata(owner, owner, self.mint)]
-        if self.inverse and amount > wrapped_balance:
+        if self.mint == WRAPPED_SOL_MINT and amount > wrapped_balance:
             ixs.extend(
                 [
                     transfer(
@@ -207,3 +243,74 @@ class CoveredClient(CappedOptions):
                 ]
             )
         return ixs
+
+
+class PropClient(CoveredClient):
+    def __init__(self, program, desk, mint, symbol, is_call, decimals, feed):
+        market_id = Pubkey.find_program_address(
+            [b"market", bytes(desk), bytes([ASSETS.index(symbol)])], program
+        )[0]
+        pool = Pubkey.find_program_address(
+            [b"pool", bytes(market_id), bytes(mint), bytes([is_call])], program
+        )[0]
+        super().__init__(program, pool, mint)
+        self.desk = desk
+        self.market_id = market_id
+        self.symbol = symbol
+        self.is_call = is_call
+        self.precision = decimals
+        self.feed = feed
+
+    @property
+    def decimals(self):
+        return self.precision
+
+    @property
+    def inverse(self):
+        return self.is_call
+
+    @property
+    def series_code(self):
+        return 32 + self.precision if self.inverse else ASSETS.index(self.symbol)
+
+    def initialize_inventory(self, maker, payer):
+        return self.ix(
+            14,
+            [
+                _account(self.vault, True),
+                _account(self.desk),
+                _account(maker, signer=True),
+                _account(self.mint),
+                _account(self.feed),
+                _account(payer, True, True),
+                _account(SYSTEM),
+            ],
+            ASSETS.index(self.symbol),
+            int(self.inverse),
+        )
+
+
+@dataclass(frozen=True)
+class Inventory:
+    free: int
+    locked: int
+    live: int
+
+    @classmethod
+    def decode(cls, client, data):
+        if (
+            len(data) != 176
+            or int.from_bytes(data[:8], "little") != 6
+            or data[40:72] != bytes(client.mint)
+            or data[72:104] != bytes(client.feed)
+            or data[120:152] != bytes(client.market_id)
+            or struct.unpack_from("<QBB", data, 160)
+            != (ASSETS.index(client.symbol), client.decimals, int(client.inverse))
+        ):
+            raise ValueError("Unexpected maker pool configuration")
+        free, locked = struct.unpack_from("<2Q", data, 104)
+        return cls(free, locked, int.from_bytes(data[152:160], "little"))
+
+    @property
+    def available(self):
+        return max(0, (self.free + self.locked) * 85 // 100 - self.locked)

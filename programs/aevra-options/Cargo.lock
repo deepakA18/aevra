@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "pinocchio",
+ "pinocchio-system",
  "pinocchio-token",
  "solana-address",
 ]
@@ -222,6 +223,16 @@ dependencies = [
  "solana-define-syscall 5.4.0",
  "solana-instruction-view",
  "solana-program-error",
+]
+
+[[package]]
+name = "pinocchio-system"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3ae2ee67b42e2ac797dd88312da473c895660e270d8093e0ba2749b885b5778"
+dependencies = [
+ "pinocchio",
+ "solana-address",
 ]
 
 [[package]]

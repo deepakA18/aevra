@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentProps } from "react";
-import { entryBreakeven, price, type Row } from "./model";
+import { currency, entryBreakeven, price, type Row } from "./model";
 import type { Point } from "./Plot";
 
 const Chart = lazy(() => import("./Plot"));
@@ -99,7 +99,7 @@ export function PayoffPreview({
         <span>Last reference ${price(spot)}</span>
       </div>
       <p className="note">
-        {row.inverse && "USD P&L values the SOL premium at the quoted spot. "}At the last quoted premium for {size}{" "}
+        {row.inverse && `USD P&L values the ${currency(row)} premium at the quoted spot. `}At the last quoted premium for {size}{" "}
         {size === 1 ? "contract" : "contracts"}, before funding and fees.
       </p>
     </>

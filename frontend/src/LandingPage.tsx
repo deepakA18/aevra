@@ -15,15 +15,15 @@ const tradeExamples = [
 ];
 const questions = [
   ["What happens without an expiry date?", "You can keep a position open without rolling it into a new contract. Funding affects your close proceeds, and capped contracts can settle when their barrier is reached."],
-  ["How do calls and puts settle?", "SOL covered calls settle in SOL. Puts settle in USDA, and calls on other markets have a capped USDA payout. You can inspect a contract’s terms and payoff in the desk."],
+  ["How do calls and puts settle?", "Covered calls pay out in the underlying asset, such as wSOL or test BTC. Puts and capped calls pay out in USDA. The order ticket shows the settlement token for each contract."],
   ["Can I trade a strategy?", "Choose Build strategy in the strikes view to combine contracts. Review the quantities and costs for each leg before signing the trade."],
-  ["How do I try the desk?", "Open the app and connect a Solana wallet. The faucet links to devnet SOL and lets you claim mock USDA for trading."],
+  ["How do I try the desk?", "Open the app and connect a Solana wallet. The faucet links to devnet SOL and lets you claim mock USDA and test collateral for trading."],
 ];
 const contractTerms = [
   ["Expiry", "Choose an expiry up to 400 days out", "Daily, weekly or monthly expiries", "No scheduled expiry"],
   ["Option funding", "No periodic funding", "No periodic funding", "Accrues while the position is open"],
   ["Settlement", "At expiry", "At expiry", "On redemption or at a capped contract’s barrier"],
-  ["Payout currency", "USDC", "USDC", "SOL for covered SOL calls, USDA for other contracts"],
+  ["Payout currency", "USDC", "USDC", "Underlying token for covered calls, USDA for puts and capped calls"],
 ];
 
 export default function LandingPage() {
