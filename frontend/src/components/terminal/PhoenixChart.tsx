@@ -168,7 +168,7 @@ function TerminalChart({
           : { height: name === "VOL" ? 52 : 74, minHeight: 32 };
         const custom =
           name === "VOL"
-            ? { name, shortName: "Vol · " + symbol, calcParams: [] }
+            ? { name, shortName: "Volume (" + symbol + ")", calcParams: [] }
             : ["MA", "EMA"].includes(name)
               ? { name, calcParams: [20] }
               : name;
@@ -513,7 +513,7 @@ function TerminalChart({
             </button>
           ))}
         </div>
-        <small title="Phoenix Perps · UTC timestamps">Phoenix · UTC</small>
+        <small title="Phoenix Perps with UTC timestamps">Phoenix (UTC)</small>
         <div role="group" aria-label="Price scale">
           {(
             [

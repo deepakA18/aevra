@@ -41,24 +41,26 @@ export function useDeskNavigation(connected: boolean, walletReady: boolean) {
     }
   }
   useEffect(() => {
-    document.title = screen + " · Aevra";
+    document.title = screen + " on Aevra";
   }, [screen]);
   return { screen, navigate };
 }
 export default function App({
   screen,
   connected,
+  tradingBalance,
   navigate,
   wallet,
-  deposit,
+  openFunds,
   ticker,
   children,
 }: {
   screen: Screen;
   connected: boolean;
+  tradingBalance: string;
   navigate: (s: Screen) => void;
   wallet: ReactNode;
-  deposit: () => void;
+  openFunds: (mode: "deposit" | "withdraw") => void;
   ticker: ReactNode;
   children: ReactNode;
 }) {
@@ -117,9 +119,11 @@ export default function App({
               aria-label={themeLabel} title={themeLabel} onClick={toggle}>
               {mode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
             </Button>
-            <Button className="deposit" onClick={deposit}>
-              Deposit
-            </Button>
+            {connected && <>
+              <span className="mast-balance"><small>Trading balance</small>{tradingBalance}</span>
+              <Button className="funds-trigger" aria-haspopup="dialog" onClick={() => openFunds("deposit")}>Deposit</Button>
+              <Button className="funds-trigger" variant="outline" aria-haspopup="dialog" onClick={() => openFunds("withdraw")}>Withdraw</Button>
+            </>}
             {wallet}
           </div>
         </div>
@@ -128,6 +132,14 @@ export default function App({
       <main id="workspace" className="terminal-main">
         {children}
       </main>
+      <footer className="desk-footer">
+        <span>avera@2026</span>
+        <a href="https://x.com/avera_fun" target="_blank" rel="noopener noreferrer" aria-label="X (@avera_fun)">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.835L0 1.154h7.594l5.243 6.932 6.064-6.933Zm-1.29 19.491h2.039L6.487 3.24H4.299l13.312 17.404Z" />
+          </svg>
+        </a>
+      </footer>
     </div>
   );
 }

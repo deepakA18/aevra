@@ -112,8 +112,15 @@ def test_analytics_separates_quote_and_hourly_greeks(monkeypatch):
     rows = [row, stale, touched, replace(row, symbol="BTC", address="btc")]
     monkeypatch.setattr(capped, "market", lambda: SimpleNamespace(snapshot=lambda: (0, 0, 0, rows)))
     monkeypatch.setattr(capped.time, "time", lambda: epoch + 10)
+
+    def missing_oracle(symbol):
+        raise ValueError("Stale Phoenix snapshot")
+
+    monkeypatch.setattr(capped, "phoenix", missing_oracle)
     monkeypatch.setattr(capped, "chart_inputs", lambda *_: ([dict(time=epoch, price=68)], 0.55))
     result = capped.analytics("SOL")
+    assert result["model_source"] == "hourly_close"
+    assert result["series_models"]["stale"]["ask"] > result["series_models"]["stale"]["close"]
     assert set(result["greeks"]) == {"call", "redeem"}
     assert (
         result["greeks"]["call"]["vega"]
@@ -127,6 +134,32 @@ def test_analytics_separates_quote_and_hourly_greeks(monkeypatch):
     unavailable = capped.analytics("SOL")
     assert set(unavailable["greeks"]) == {"redeem"}
     assert not unavailable["indicative_greeks"]
+
+    monkeypatch.setattr(capped, "phoenix", lambda symbol: (75 * USDC, epoch + 10))
+    monkeypatch.setattr(capped, "chart_inputs", lambda *_: ([dict(time=epoch, price=68)], 0.55))
+    oracle = capped.analytics("SOL")
+    assert (oracle["model_source"], oracle["model_time"], oracle["model_spot"]) == (
+        "oracle",
+        epoch + 10,
+        75 * USDC,
+    )
+    assert (
+        oracle["series_models"]["stale"]["mark"]
+        == bounded_mark(75 * USDC, row.strike, row.cap, 0.55)[0]
+    )
+
+
+def test_indicative_covered_calls_match_maker_at_large_rally():
+    from api.routes.capped import chain_model
+    from engine.covered_maker import mark_for
+    from exchange.covered_options import SOL
+
+    spot, strike = 7200 * USDC, 72 * USDC
+    call = chain_model(spot, strike, 0, 0.55, "call")
+    assert call["mark"] == mark_for("call", spot, strike, 0.55) * spot // SOL
+    assert call["close"] > strike
+    assert call["ask"] > call["close"]
+    assert call["greeks"]["delta"] == pytest.approx(1)
 
 
 def test_public_state_matches_micro_settlement():

@@ -228,8 +228,7 @@ function Desk({
       remember(null);
       selectLot('');
       setNotice(
-        (pilot ? 'Pilot trade recorded · ' : 'Paper trade recorded · ') +
-          trade.id,
+        (pilot ? 'Pilot trade ' : 'Paper trade ') + trade.id + ' recorded',
       );
       refresh((n) => n + 1);
     } catch (e) {
@@ -261,7 +260,7 @@ function Desk({
         <p>
           {pilot
             ? 'Prices from Phoenix Perps mainnet. Deposits and withdrawals use devnet test USDC.'
-            : 'Phoenix Perps mainnet prices · Simulated cash and hedge fills'}
+            : 'Simulated cash and hedge fills use Phoenix Perps mainnet prices.'}
         </p>
       </header>
       {accountError && <p role="alert">{accountError}</p>}
@@ -407,8 +406,7 @@ function Desk({
                   .filter((p) => p.held > 0)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      Close SOL {p.strike} {p.kind} · {p.held} held ·{' '}
-                      {p.id.slice(0, 8)}
+                      Close SOL {p.strike} {p.kind} ({p.held} held, {p.id.slice(0, 8)})
                     </option>
                   ))}
               </select>

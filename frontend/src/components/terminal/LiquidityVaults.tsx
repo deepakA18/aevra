@@ -45,7 +45,6 @@ function Card({v, owner, busy, submit, connect}: {
       <div><dt>LP capital in escrow</dt><dd>{units(v.locked, decimals)} {currency}</dd></div>
       {owner && <div><dt>Your shares</dt><dd>{units(v.shares, decimals)}</dd></div>}
     </dl>
-    {v.side === "call" && <p className="note">Deposits wrap SOL as needed. Withdrawals return wrapped SOL to your wallet.</p>}
     {!owner ? <Button className="primary" onClick={connect}>Connect wallet</Button> : <>
       <div className="switch">
         <Button variant="ghost" aria-pressed={action === "deposit"} onClick={() => {setAction("deposit"); setInput("");}}>Deposit</Button>
@@ -63,7 +62,7 @@ function Card({v, owner, busy, submit, connect}: {
         {action === "deposit" ? "Deposit " + currency : "Queue withdrawal"}
       </Button>
       {v.queued !== "0" && <div>
-        <p className="note">{units(v.queued, decimals)} shares queued · {v.head ? "First in queue" : "Waiting in queue"}</p>
+        <p className="note">{units(v.queued, decimals)} shares queued ({v.head ? "first in queue" : "waiting in queue"})</p>
         {v.head && <>
           <Button disabled={busy || nav === null || !supply || (BigInt(v.queued)*nav/supply > BigInt(v.free)) || (v.queued === v.supply && v.live > 0)}
             onClick={() => send("redeem")}>Redeem shares</Button>
@@ -97,7 +96,7 @@ export function LiquidityVaults({owner, busy, submit, connect}: {
   return <div className="lp-page"><h1>Liquidity vaults</h1>
     {data?.length ? <>
       <p className="note">Deposits back SOL options. Open claims reduce share value. Queued withdrawals settle from available capital.</p>
-      <div className="lp-grid">{data.map(v => <Card key={v.side} {...{v, owner, busy, submit, connect}} />)}</div>
+      <div className="lp-grid" data-connected={!!owner}>{data.map(v => <Card key={v.side} {...{v, owner, busy, submit, connect}} />)}</div>
     </> : <p className="empty">{error ? "Vault data unavailable. Retrying…" : data ? "SOL pilot vaults have not been activated on this desk." : "Loading vaults…"}</p>}
   </div>;
 }

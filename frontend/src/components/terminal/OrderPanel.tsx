@@ -80,7 +80,7 @@ export function OrderPanel({
             {listed ? title(row) : row.symbol + (isCall(row) ? " Call" : " Put")}
           </strong>
           {listed && <small>
-            {row.inverse ? "SOL settled · Uncapped" : row.cap ? "Capped at $" + fmt(row.cap) : row.covered ? "USDA cash-secured put" : "Standard put"}
+            {row.inverse ? "Uncapped call settled in SOL" : row.cap ? "Capped at $" + fmt(row.cap) : row.covered ? "USDA cash-secured put" : "Standard put"}
           </small>}
         </div>
       </div>
@@ -180,8 +180,7 @@ export function OrderPanel({
         <Modal title="Review order" close={() => setReview(null)}>
           <p className="instrument">{title(row)}</p>
           <p>
-            {review.qty} contract{review.qty === 1 ? "" : "s"} · Reviewed
-            premium {settlement(review.ask * review.qty, row.inverse)}
+            {review.qty} contract{review.qty === 1 ? "" : "s"} for a total premium of {settlement(review.ask * review.qty, row.inverse)}
           </p>
           <p className="note">
             Funding varies with the mark and is collected on close. Your wallet

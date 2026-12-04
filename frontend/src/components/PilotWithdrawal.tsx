@@ -89,7 +89,7 @@ export default function PilotWithdrawal({
           {result ? (
             <>
               <p role="status">
-                Withdrawal {result.state} · {draft.withdrawal_id}
+                Withdrawal {draft.withdrawal_id} ({result.state})
               </p>
               {result.reference && <p>Custodian reference {result.reference}</p>}
               {result.state !== 'reserved' && <button onClick={clear}>New withdrawal</button>}

@@ -48,6 +48,10 @@ def mark_for(side, spot, strike, vol):
     return min(SOL, max(0, put + spot - strike) * SOL // spot)
 
 
+def covered_ask(mark, close, maximum):
+    return min(maximum, close + max(1, (mark + 99) // 100))
+
+
 def provision(m, payer, maker, publisher, root):
     path = manifest_path()
     dir_fd = os.open(path.parent, os.O_RDONLY)
@@ -143,7 +147,7 @@ def tick(m, role, payer, signer, cache):
                         )
                     )
             elif 0 < s.observed <= view.now < s.observed + 55:
-                ask = min(s.maximum, s.gross_close_price + max(1, (s.mark + 99) // 100))
+                ask = covered_ask(s.mark, s.gross_close_price, s.maximum)
                 lock = s.maximum - ask
                 size = min(3, view.state.free // lock if lock else 3)
                 if (

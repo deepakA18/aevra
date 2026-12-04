@@ -41,7 +41,7 @@ export default function PaperAnalysis({ readChain }: { readChain: ReadChain }) {
       {chain && (
         <>
           <p>
-            SOL oracle ${chain.market.oracle_price_usd} ·{' '}
+            SOL oracle ${chain.market.oracle_price_usd} at{' '}
             {new Date(chain.market.timestamp_ms).toLocaleString()}
           </p>
           <table>
@@ -89,7 +89,7 @@ export default function PaperAnalysis({ readChain }: { readChain: ReadChain }) {
             />
           </label>
           <p>
-            Net premium debit {cash(premium * 1e6)} USDC · Net delta {delta.toFixed(4)} SOL
+            Net premium debit {cash(premium * 1e6)} USDC, net delta {delta.toFixed(4)} SOL
           </p>
           <p>
             Estimated funding debit over {hours} hours at current rates{' '}

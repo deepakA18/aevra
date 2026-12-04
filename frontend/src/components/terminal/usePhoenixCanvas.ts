@@ -229,7 +229,7 @@ export function usePhoenixCanvas(
         if (!signal.aborted)
           setStatus(
             lastTime
-              ? "Phoenix feed interrupted · showing last candles"
+              ? "Showing the last candles while the Phoenix feed reconnects"
               : "Phoenix candle feed unavailable",
           );
       } finally {

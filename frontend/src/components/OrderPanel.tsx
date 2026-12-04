@@ -809,7 +809,7 @@ const OrderPanel = React.memo(function OrderPanel({
                     {order.asset} {order.option_type === 'call' ? 'C' : 'P'}{order.strike.toLocaleString()} {order.is_long ? 'BUY' : 'SELL'}
                   </div>
                   <div style={{ color: GRAY }}>
-                    {order.order_type.toUpperCase()} {order.duration} · {order.remaining_size.toFixed(2)} left
+                    {order.order_type.toUpperCase()} {order.duration} ({order.remaining_size.toFixed(2)} left)
                   </div>
                 </div>
                 <div style={{ color: HIGHLIGHT, textAlign: 'right' }}>

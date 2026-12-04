@@ -188,7 +188,7 @@ const keyPath = path.resolve(
     );
     await nav("Portfolio");
     await close.click();
-    await page.getByRole("button", { name: /^Close · minimum/ }).click();
+    await page.getByRole("button", { name: /^Close for at least/ }).click();
     await page
       .getByText("Finalized on devnet.", { exact: false })
       .first()

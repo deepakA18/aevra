@@ -1,5 +1,7 @@
 .aevra-terminal {
   --rule: 1px solid var(--desk-line);
+  display: flex;
+  flex-direction: column;
   font:
     14px/1.45 "Outfit",
     system-ui,
@@ -99,10 +101,28 @@
   font-size: 13px;
   margin-top: 12px;
 }
-.aevra-terminal .mast-inner {
+.aevra-terminal .mast-inner,
+.aevra-terminal .desk-footer {
   --bar-padding: clamp(16px, 2vw, 32px);
   padding-left: max(var(--bar-padding), env(safe-area-inset-left));
   padding-right: max(var(--bar-padding), env(safe-area-inset-right));
+}
+.aevra-terminal .desk-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-block: 4px max(4px, env(safe-area-inset-bottom));
+  color: var(--desk-muted);
+  font-size: 12px;
+}
+.aevra-terminal .desk-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-block: 5px;
+  min-width: 24px;
+  color: inherit;
 }
 .aevra-terminal .terminal-main {
   padding-left: max(6px, env(safe-area-inset-left));
@@ -717,7 +737,7 @@
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
-.aevra-terminal [data-slot="dialog-viewport"]:has(.wallet-popup) {
+.aevra-terminal [data-slot="dialog-viewport"]:has(.wallet-popup, .funds-form) {
   grid-template-rows: minmax(0, 1fr);
   align-items: center;
 }
@@ -1319,6 +1339,16 @@
   display: none;
 }
 @media (min-width: 761px) {
+  .aevra-terminal .ticket-column {
+    align-self: stretch;
+    align-items: stretch;
+    grid-template-rows: auto 1fr;
+  }
+  .aevra-terminal .ticket-column .payoff-panel [role="tabpanel"]:has(> .empty:only-child):not([hidden]) {
+    flex: 1;
+    display: grid;
+    place-items: center;
+  }
   .aevra-terminal .market-column {
     align-self: stretch;
     grid-template-rows:
@@ -1500,23 +1530,26 @@
   font-size: 9px;
   letter-spacing: .06em;
 }
+.aevra-terminal .chain-wing .quote-bid { --quote-color: var(--desk-loss); }
+.aevra-terminal .chain-wing .quote-ask { --quote-color: var(--desk-gain); }
 .aevra-terminal .chain-wing .book-quote {
   width: 100%;
   display: block;
   padding: 0;
   min-height: 0;
-  border: 1px solid color-mix(in srgb, var(--desk-line) 76%, var(--desk-muted));
-  color: var(--desk-ink);
-  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--quote-color) 24%, transparent);
+  color: var(--quote-color);
+  background: color-mix(in srgb, var(--quote-color) 10%, transparent);
   border-radius: 4px;
   font-size: inherit;
   line-height: 24px;
   font-weight: 550;
 }
 .aevra-terminal .quote-price { display: block; border-radius: 3px; }
-.aevra-terminal .chain-wing .book-quote[data-available="false"] { color: var(--desk-muted); border-color: var(--desk-line); }
-.aevra-terminal button.book-quote[aria-pressed="true"] { border-color: var(--desk-accent); }
-.aevra-terminal button.book-quote:hover { background: var(--desk-wash); }
+.aevra-terminal .quote-price[data-empty] { color: var(--desk-muted); }
+.aevra-terminal .chain-wing .book-quote[data-available="false"] { background: color-mix(in srgb, var(--quote-color) 6%, transparent); }
+.aevra-terminal .chain-wing button.book-quote[aria-pressed="true"] { border-color: var(--quote-color); }
+.aevra-terminal .chain-wing button.book-quote:hover { background: color-mix(in srgb, var(--quote-color) 18%, transparent); }
 @media (max-width: 760px) {
   .aevra-terminal .chain-wing table { min-width: 416px; }
   .aevra-terminal .chain-wing td { font-size: 10px; }
@@ -1540,6 +1573,9 @@
   padding-block: 3px;
 }
 .aevra-terminal .chain-context > small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-left: auto;
 }
 .aevra-terminal .market-panel .phoenix-terminal {
@@ -1671,7 +1707,7 @@
   .aevra-terminal .head-tools {
     gap: 3px;
   }
-  .aevra-terminal .head-tools :is(.deposit, .wallet-trigger) {
+  .aevra-terminal .head-tools :is(.funds-trigger, .wallet-trigger) {
     padding-inline: 8px;
   }
 }
@@ -1706,7 +1742,142 @@
   color: var(--desk-muted);
 }
 
-.lp-page { max-width: 58rem; margin: 3rem auto; padding-inline: 1rem; }
-.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin-top: 1.3rem; }
-.lp-card { display: flex; flex-direction: column; align-self: start; gap: 1rem; padding: 1.3rem; }
+.lp-page { width: min(100%, 58rem); margin: 3rem auto; padding-inline: 1rem; }
+.lp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  grid-auto-rows: minmax(14rem, 1fr);
+  gap: 1rem;
+  margin-top: 1.3rem;
+}
+.lp-grid[data-connected="true"] { grid-auto-rows: minmax(24rem, 1fr); }
+.lp-card { display: flex; flex-direction: column; min-width: 0; gap: 1rem; padding: 1.3rem; }
+.lp-card > .primary { margin-top: auto; }
 .lp-card .ticket-field input { min-width: 0; text-align: right; }
+
+.aevra-terminal .strategy-ticket h2,
+.aevra-terminal .strategy-leg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.aevra-terminal .strategy-ticket h2 {
+  justify-content: space-between;
+  font-size: 16px;
+}
+.aevra-terminal .strategy-ticket small {
+  color: var(--desk-muted);
+  font-weight: 400;
+}
+.aevra-terminal .strategy-leg {
+  padding-block: 8px;
+  border-bottom: 1px solid var(--desk-line);
+}
+.aevra-terminal .strategy-leg > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.aevra-terminal .strategy-leg input {
+  width: 64px;
+  text-align: right;
+}
+
+.aevra-terminal .mast-balance {
+  display: grid;
+  text-align: right;
+  font-weight: 550;
+  line-height: 1.3;
+  margin-inline: 4px;
+}
+.aevra-terminal .mast-balance small { font-weight: 400; font-size: 11px; }
+@media (max-width: 760px) {
+  .aevra-terminal .head-tools:has(.mast-balance) { flex-wrap: wrap; justify-content: flex-end; }
+  .aevra-terminal .mast-balance { flex-basis: 100%; order: 1; display: block; font-size: 12px; }
+  .aevra-terminal .mast-balance small { margin-inline-end: 6px; }
+}
+
+.aevra-terminal [data-slot="dialog-backdrop"]:has(+ [data-slot="dialog-viewport"] .funds-form) {
+  background: color-mix(in srgb, var(--desk-panel) 45%, transparent);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+.aevra-terminal .desk-modal:has(.funds-form) {
+  --glass-edge: color-mix(in srgb, var(--desk-ink) 15%, transparent);
+  --glass-field: color-mix(in srgb, var(--desk-inset) 48%, transparent);
+  grid-row: 1;
+  width: min(500px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--glass-edge);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 96% 112%, rgb(56 152 178 / 23%), transparent 47%),
+    radial-gradient(ellipse at 0 20%, rgb(67 134 127 / 12%), transparent 52%),
+    linear-gradient(145deg, color-mix(in srgb, var(--desk-panel) 89%, #557487), var(--desk-panel));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 20px 64px -24px rgb(0 0 0 / 48%);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .aevra-terminal .desk-modal:has(.funds-form) {
+    background-color: color-mix(in srgb, var(--desk-panel) 74%, transparent);
+    background-image:
+      radial-gradient(ellipse at 96% 112%, rgb(56 152 178 / 28%), transparent 48%),
+      linear-gradient(135deg, rgb(70 135 128 / 13%), transparent 47%, rgb(130 105 138 / 10%));
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    backdrop-filter: blur(24px) saturate(125%);
+  }
+}
+.aevra-terminal .desk-modal:has(.funds-form) button[aria-label="Close dialog"] {
+  inset: 14px 14px auto auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--glass-edge);
+  border-radius: 50%;
+  background: var(--glass-field);
+}
+
+.aevra-terminal .funds-form { display: grid; gap: 18px; margin-top: 10px; min-width: 0; }
+.aevra-terminal .funds-card, .aevra-terminal .funds-fields, .aevra-terminal .funds-source {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.aevra-terminal .funds-card { background: var(--glass-field); border: 1px solid var(--glass-edge); border-radius: 13px; padding: 14px 16px; }
+.aevra-terminal .funds-form strong { font-weight: 550; }
+.aevra-terminal .funds-line, .aevra-terminal .funds-entry, .aevra-terminal .funds-links,
+.aevra-terminal .funds-actions, .aevra-terminal .funds-token, .aevra-terminal .funds-balance {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.aevra-terminal .funds-line, .aevra-terminal .funds-links { justify-content: space-between; flex-wrap: wrap; }
+.aevra-terminal .funds-meta, .aevra-terminal .funds-details { font-size: 12px; color: var(--desk-muted); }
+.aevra-terminal .funds-meta strong, .aevra-terminal .funds-details code { color: var(--desk-ink); }
+.aevra-terminal .funds-actions button { min-height: 28px; padding: 4px 7px; border-radius: 6px; }
+.aevra-terminal .funds-balance { font-size: 18px; }
+.aevra-terminal .funds-entry, .aevra-terminal .funds-fields > input {
+  padding: 8px;
+  min-width: 0;
+  border: 1px solid var(--glass-edge);
+  border-radius: 11px;
+  background: var(--glass-field);
+}
+.aevra-terminal .funds-fields > input { width: 100%; padding: 12px; }
+.aevra-terminal .funds-entry:focus-within { outline: 2px solid var(--desk-muted); outline-offset: 1px; }
+.aevra-terminal .funds-entry input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  font-size: clamp(22px, 4vw, 30px);
+  text-align: right;
+  border: 0;
+  background: transparent;
+}
+.aevra-terminal .funds-entry input:focus { outline: none; }
+.aevra-terminal .funds-token { background: color-mix(in srgb, var(--desk-ink) 8%, transparent); border-radius: 8px; padding: 5px 9px; font-weight: 550; }
+.aevra-terminal .funds-details { display: grid; gap: 5px; }
+.aevra-terminal .funds-form code { overflow-wrap: anywhere; font-size: 13px; }
+.aevra-terminal .funds-links button { font-size: 12px; color: var(--desk-muted); }
+.aevra-terminal .funds-form > .primary { width: 100%; min-height: 42px; border-radius: 8px; }

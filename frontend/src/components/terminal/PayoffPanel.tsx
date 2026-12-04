@@ -73,9 +73,9 @@ function Greeks({ row, quantity, analytics }: Props) {
         })}
       </dl>
       <p className="note">
-        Long {quantity} {quantity === 1 ? "contract" : "contracts"} ·{" "}
-        {observed ? "Series observation" : "Indicative hourly close"}
-        {timestamp ? " · " + localTime(timestamp) : ""}
+        Long {quantity} {quantity === 1 ? "contract" : "contracts"}, based on{" "}
+        {observed ? "the series observation" : analytics?.model_source === "oracle" ? "the Phoenix oracle estimate" : "the indicative hourly close"}
+        {timestamp ? " at " + localTime(timestamp) : ""}
       </p>
       <p className="note">
         Theta excludes funding. Rho is unavailable at the model’s fixed rate.

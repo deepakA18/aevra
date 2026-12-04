@@ -3,18 +3,8 @@ import { Check, ChevronDown, Search, Star, X } from "lucide-react";
 import { AssetIcon } from "./AssetIcon";
 import { assets, price, valid, tradableSeries, type Chain } from "./model";
 
-const directory: Record<string, [string, string]> = {
-  SOL: ["Solana", "Crypto"],
-  BTC: ["Bitcoin", "Crypto"],
-  ETH: ["Ethereum", "Crypto"],
-  HYPE: ["Hyperliquid", "Crypto"],
-  ZEC: ["Zcash", "Crypto"],
-  GOLD: ["Gold", "Commodities"],
-  SILVER: ["Silver", "Commodities"],
-  ANT: ["Anthropic", "Equities"],
-  SPCX: ["SpaceX", "Equities"],
-  NVDA: ["NVIDIA", "Equities"],
-};
+import { marketDirectory as directory } from "../../lib/marketDirectory";
+
 const saveKey = "aevra.favorite-markets";
 function readFavorites(): string[] {
   try {

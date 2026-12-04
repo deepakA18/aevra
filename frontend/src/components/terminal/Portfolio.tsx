@@ -153,7 +153,7 @@ export function Portfolio({
                       </td>
                       <td>
                         {settlement(p.net, p.inverse)}
-                        {!p.closeable && <small> · last mark</small>}
+                        {!p.closeable && <small> (last mark)</small>}
                       </td>
                       <td className={pnl > 0 ? "gain" : pnl < 0 ? "loss" : ""}>
                         {settlement(pnl, p.inverse)}
@@ -194,7 +194,7 @@ export function Portfolio({
               ["Entry premium", settlement(pos.premium, pos.inverse)],
               ["Gross value", settlement(pos.net + pos.funding, pos.inverse)],
               ["Accrued funding", settlement(pos.funding, pos.inverse)],
-              ["Funding paid to date", "0 · collected on close"],
+              ["Funding paid to date", "0 (collected on close)"],
               ["Close quote", settlement(pos.net, pos.inverse)],
               ["Minimum proceeds (1% tolerance)", settlement(floorNet(pos), pos.inverse)],
             ].map(([k, v]) => (
@@ -212,8 +212,7 @@ export function Portfolio({
             .filter((f) => f.position === pos.address)
             .map((f) => (
               <p key={f.signature}>
-                Finalized {f.action} ·{" "}
-                <a href={explorer(f.signature)}>Receipt</a>
+                <a href={explorer(f.signature)}>Receipt for finalized {f.action}</a>
               </p>
             ))}
           <button
@@ -224,7 +223,7 @@ export function Portfolio({
               close(pos);
             }}
           >
-            Close · minimum {settlement(floorNet(pos), pos.inverse)}
+            Close for at least {settlement(floorNet(pos), pos.inverse)}
           </button>
         </Modal>
       )}

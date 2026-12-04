@@ -66,8 +66,11 @@ export type ModelGreeks = {
 export type Analytics = {
   ladder_models?: Record<
     number,
-    Record<"call" | "put", { mark: number; delta: number }>
+    Record<"call" | "put", { mark: number; delta: number; gamma?: number }>
   >;
+  series_models?: Record<string, { mark: number; close: number; ask: number | null; greeks: ModelGreeks }>;
+  model_spot?: number | null;
+  model_source?: "oracle" | "hourly_close" | null;
   indicative_greeks?: Record<string, ModelGreeks>;
   model_time?: number | null;
   symbol: string;

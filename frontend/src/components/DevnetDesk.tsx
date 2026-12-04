@@ -5,8 +5,10 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useWallets, useSignTransaction } from "@privy-io/react-auth/solana";
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet } from "@wallet-standard/base";
-import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
-import type { SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
+import type { StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
+import { connectDevnetWallet, useDevnetWallets, type DeskSigner as Signer } from "../lib/devnetWallets";
+import { prepareUsdaTransfer, type UsdaTransfer } from "../lib/usdaTransfer";
+import { WalletFunds } from "./terminal/WalletFunds";
 import {
   type Base64EncodedWireTransaction, type Signature, isSolanaError,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
@@ -17,11 +19,13 @@ import { fetchJSON } from "../lib/api";
 import App, { useDeskNavigation } from "../App";
 import {
   Wallet as WalletIcon,
-  Copy,
 } from "lucide-react";
 import {
   isCall,
   tradableSeries,
+  assets,
+  title,
+  type Row,
   type Pos,
   type Account,
   type Fill,
@@ -32,6 +36,7 @@ import {
   valid,
 } from "./terminal/model";
 import { OrderPanel } from "./terminal/OrderPanel";
+import { StrategyTicket, type DraftLeg, type StrategyOrder } from "./terminal/StrategyTicket";
 import { OptionChainPanel } from "./terminal/OptionChainPanel";
 import { MarketTicker } from "./terminal/MarketTicker";
 import { MarketPicker } from "./terminal/MarketPicker";
@@ -47,11 +52,7 @@ import { Faucet } from "./terminal/Faucet";
 import { Modal } from "./terminal/Modal";
 import "./DevnetDesk.css";
 
-type Signer = {
-  address: string;
-  sign: (tx: Uint8Array) => Promise<Uint8Array>;
-};
-type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number; claim?: boolean };
+type Pending = { signature: Signature; wire: Base64EncodedWireTransaction; height: number; claim?: boolean; strategy?: boolean };
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const api = "/api/devnet";
 
@@ -83,29 +84,8 @@ function PrivyDesk() {
   );
 }
 function StandardDesk() {
-  const [wallets, setWallets] = useState<readonly Wallet[]>([]);
+  const wallets = useDevnetWallets();
   const [signer, setSigner] = useState<(Signer & { wallet: Wallet }) | null>(null);
-  useEffect(() => {
-    const registry = getWallets();
-    const sync = () =>
-      setWallets(
-        registry
-          .get()
-          .filter(
-            (w) =>
-              w.chains.includes("solana:devnet") &&
-              "standard:connect" in w.features &&
-              "solana:signTransaction" in w.features,
-          ),
-      );
-    sync();
-    const a = registry.on("register", sync),
-      b = registry.on("unregister", sync);
-    return () => {
-      a();
-      b();
-    };
-  }, []);
   useEffect(() => {
     if (!signer) return;
     const { wallet, address } = signer;
@@ -124,23 +104,7 @@ function StandardDesk() {
     };
   }, [signer]);
   async function connect(w: Wallet) {
-    const f = w.features as StandardConnectFeature &
-      SolanaSignTransactionFeature;
-    const { accounts } = await f["standard:connect"].connect();
-    const account = accounts.find((a) => a.chains.includes("solana:devnet"));
-    if (!account) throw Error("Select a devnet-compatible wallet account.");
-    setSigner({
-      wallet: w,
-      address: account.address,
-      sign: async (transaction) =>
-        (
-          await f["solana:signTransaction"].signTransaction({
-            account,
-            transaction,
-            chain: "solana:devnet",
-          })
-        )[0].signedTransaction,
-    });
+    setSigner({ ...await connectDevnetWallet(w), wallet: w });
   }
   return (
     <Desk
@@ -185,6 +149,7 @@ function Desk({
   const [feedError, setFeedError] = useState("");
   const storage = "aevra:devnet:pending:" + owner;
   const [pending, setPending] = useState(false);
+  const [strategy, setStrategy] = useState<DraftLeg[] | null>(null);
   const refresh = useCallback(async () => {
     const results = await Promise.allSettled([
       fetchJSON<Chain>(api + "/markets").then(setChain),
@@ -218,6 +183,7 @@ function Desk({
   }, [owner]);
   useEffect(() => {
     setAccount(null);
+    setStrategy(draft => draft?.filter(leg => !leg.position) ?? null);
     setFills([]);
     setMsg("");
     setLast("");
@@ -242,7 +208,12 @@ function Desk({
     };
   }, [refresh, history]);
   const { screen, navigate } = useDeskNavigation(!!owner, walletReady);
-  const [activeSymbol, setSymbol] = useState("SOL");
+  const [marketView, setMarketView] = useState<"chart" | "strikes">("chart");
+  const strikesVisible = screen === "Trade" && marketView === "strikes";
+  const [activeSymbol, setSymbol] = useState(() => {
+    const symbol = new URLSearchParams(window.location.search).get("market");
+    return symbol && assets.includes(symbol) ? symbol : "SOL";
+  });
   const rows = tradableSeries(chain, activeSymbol);
   const coveredCalls = rows.filter(s => s.inverse);
   const initialCall = coveredCalls.length && coveredCalls[0].spot > 0
@@ -252,13 +223,18 @@ function Desk({
     rows.find((s) => s.address === selection.address) ??
     initialCall ?? rows.find(isCall) ??
     rows[0];
-  const [modal, setModal] = useState<"wallet" | "deposit" | "sheet" | null>(
+  const [modal, setModal] = useState<"wallet" | "deposit" | "withdraw" | "sheet" | null>(
     null,
   );
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   useEffect(() => {
-    if (owner) setModal(null);
+    setModal(null);
   }, [owner]);
+  function openFunds(mode: "deposit" | "withdraw") {
+    if (!owner) return;
+    if (!pending && !busy) setMsg("");
+    setModal(mode);
+  }
   const [copyMsg, setCopyMsg] = useState("");
   useEffect(() => {
     setCopyMsg("");
@@ -280,15 +256,14 @@ function Desk({
           setAnalytics(null);
         }
       }
-      if (!ctl.signal.aborted) timer = setTimeout(load, 60000);
+      if (!ctl.signal.aborted) timer = setTimeout(load, strikesVisible ? 6000 : 30000);
     }
-    setAnalytics(null);
     void load();
     return () => {
       ctl.abort();
       clearTimeout(timer);
     };
-  }, [activeSymbol]);
+  }, [activeSymbol, strikesVisible]);
   const data = analytics?.symbol === activeSymbol ? analytics : null;
   const showWallet = () => {
     if (!owner && openLogin) {
@@ -300,6 +275,7 @@ function Desk({
     setModal("wallet");
   };
   const currentAccount = account?.wallet === owner ? account : null;
+  const tradingBalance = currentAccount ? fmt(currentAccount.cash) + " USDA" : "—";
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
@@ -374,10 +350,11 @@ function Desk({
     localStorage.removeItem(storage);
     setPending(false);
     setMsg(p.claim ? "1,000 USDA minted to your wallet." : "Finalized on devnet.");
+    if (p.strategy && owner === ownerRef.current) setStrategy(null);
     await refresh();
     await history();
   }
-  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity", position?: Pos, liquidity?: LiquidityOrder) {
+  async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity" | "strategy" | UsdaTransfer, position?: Pos, liquidity?: LiquidityOrder, legs?: StrategyOrder[]) {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -399,28 +376,44 @@ function Desk({
           if (action === "resume") return;
           if (action === "buy" && (!row || !valid(row)))
             throw Error("Quote expired. Review a fresh quote.");
-          setMsg("Review the transaction in your wallet.");
-          const t = await fetchJSON<{
-            transaction: string;
-            last_valid_height: number;
-          }>(action === "claim" ? api + "/faucet/" + signer.address : action === "liquidity" ? api + "/vaults/prepare" : api + "/prepare", {
-            method: "POST",
-            body: action === "claim" ? undefined : action === "liquidity" ? JSON.stringify({wallet: signer.address, ...liquidity}) : JSON.stringify({
+          let path = "/prepare";
+          let body: unknown;
+          if (action === "strategy") {
+            path = "/strategy/prepare";
+            body = { wallet: signer.address, legs };
+          } else if (action === "liquidity") {
+            path = "/vaults/prepare";
+            body = { wallet: signer.address, ...liquidity };
+          } else if (action === "claim") {
+            path = "/faucet/" + signer.address;
+          } else if (typeof action === "string") {
+            body = {
               wallet: signer.address,
               series: position?.series ?? row!.address,
               revision: position ? 0 : row!.revision,
               quantity: position?.quantity ?? quantity,
               position: position?.address,
               minimum_net: position ? Math.floor(position.net * 0.99) : 0,
-            }),
-          });
+            };
+          }
+          setMsg("Preparing transaction…");
+          const transfer = typeof action === "object" ? action : null;
+          if (transfer && (transfer.mint !== chain?.mint || (transfer.source.address !== owner && transfer.destination !== owner)))
+            throw Error("Trading wallet or USDA mint changed.");
+          const t = transfer ? await prepareUsdaTransfer(transfer) : await fetchJSON<{ transaction: string; last_valid_height: number }>(
+            api + path, { method: "POST", body: JSON.stringify(body) },
+          );
+          setMsg("Review the transaction in your wallet.");
           if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
-          const signed = await signPreparedTransaction(t.transaction, signer.address, signer.sign);
-          const p: Pending = { ...signed, height: t.last_valid_height, claim: action === "claim" };
+          const payer = transfer?.source ?? signer;
+          const signed = await signPreparedTransaction(t.transaction, payer.address, payer.sign);
+          if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
+          const p: Pending = { ...signed, height: t.last_valid_height, claim: action === "claim", strategy: action === "strategy" };
           localStorage.setItem(storage, JSON.stringify(p));
           setLast(p.signature);
           setPending(true);
           await reconcile(p, true);
+          if (transfer && signer.address === ownerRef.current) setModal(null);
         },
       );
     } catch (e) {
@@ -434,7 +427,25 @@ function Desk({
     (best, r) => (!best || r.observed > best.observed ? r : best),
     undefined,
   );
-  const ticket = row && (
+  function selectLeg(contract: Row, close: boolean) {
+    const position = close ? currentAccount?.positions.find(p => p.series === contract.address) : undefined;
+    if (busy || pending || (close && !position)) return;
+    setSelection({ address: contract.address });
+    setStrategy(draft => {
+      if (!draft) return draft;
+      const existing = draft.find(l => l.series === contract.address);
+      const rest = draft.filter(l => l.series !== contract.address);
+      if (existing && !!existing.position === close) return rest;
+      return [...rest, { series: contract.address, name: title(contract), quantity: position?.quantity ?? 1, position: position?.address }];
+    });
+  }
+  const ticket = strategy ? (
+    <StrategyTicket legs={strategy} rows={chain?.series ?? []} account={currentAccount} owner={owner}
+      blocked={busy || pending} wallet={showWallet}
+      update={leg => setStrategy(draft => draft?.map(l => l.series === leg.series ? leg : l) ?? null)}
+      remove={series => setStrategy(draft => draft?.filter(l => l.series !== series) ?? null)}
+      submit={legs => { setModal(null); void transact("strategy", undefined, undefined, legs); }} />
+  ) : row && (
     <OrderPanel
       row={row}
       rows={rows}
@@ -448,7 +459,7 @@ function Desk({
         setModal(null);
         navigate("Portfolio");
       }}
-      deposit={() => setModal("deposit")}
+      deposit={() => openFunds("deposit")}
       blocked={busy || pending}
       buy={() => {
         setModal(null);
@@ -456,6 +467,10 @@ function Desk({
       }}
       wallet={showWallet}
     />
+  );
+  const previewLeg = strategy?.find(leg => leg.series === row?.address);
+  const payoff = row && (!strategy || (previewLeg && !previewLeg.position)) && (
+    <PayoffPanel row={row} quantity={previewLeg?.quantity ?? quantity} analytics={data} now={now} />
   );
   const positions = (
     <Portfolio
@@ -479,6 +494,7 @@ function Desk({
   return (
     <App
       connected={!!owner}
+      tradingBalance={tradingBalance}
       ticker={<MarketTicker chain={chain} />}
       screen={screen}
       navigate={(s) => {
@@ -487,14 +503,14 @@ function Desk({
         navigate(s);
       }}
       wallet={owner ? (
-        <WalletMenu key={owner} address={owner} view={showWallet} disconnect={disconnect} busy={busy} />
+        <WalletMenu key={owner} address={owner} withdraw={() => openFunds("withdraw")} view={showWallet} disconnect={disconnect} busy={busy} />
       ) : (
         <Button variant="ghost" className="wallet-trigger"
           aria-haspopup="dialog" disabled={!walletReady} onClick={showWallet}>
           Start trading
         </Button>
       )}
-      deposit={() => setModal("deposit")}
+      openFunds={openFunds}
     >
       {screen === "Trade" && (
         <>
@@ -502,6 +518,8 @@ function Desk({
             <div className="stack market-column">
               <div className="market-frame" id="trade-market">
                 <MarketPanel
+                  view={marketView}
+                  onViewChange={setMarketView}
                   picker={
                     <MarketPicker
                       symbol={activeSymbol}
@@ -513,6 +531,11 @@ function Desk({
                   chain={
                     row ? (
                       <OptionChainPanel
+                        strategy={strategy}
+                        toggleStrategy={() => setStrategy(draft => draft ? null : [])}
+                        selectLeg={selectLeg}
+                        heldSeries={new Set(currentAccount?.positions.map(p => p.series))}
+                        blocked={busy || pending}
                         referenceSpot={latest?.spot}
                         planned={chain?.strike_ladders?.[activeSymbol]}
                         rows={rows}
@@ -559,7 +582,12 @@ function Desk({
                   </>
                 )}
               </section>
-              {row && <PayoffPanel row={row} quantity={quantity} analytics={data} now={now} />}
+              {payoff || (!row && !strategy && (
+                <section className="panel payoff-panel">
+                  <h2>Payoff</h2>
+                  <p className="empty">Awaiting contract data.</p>
+                </section>
+              ))}
             </aside>
           </div>
           <Button
@@ -567,7 +595,7 @@ function Desk({
             onClick={() => setModal("sheet")}
             disabled={!row}
           >
-            Open order ticket
+            {strategy ? `View strategy (${strategy.length})` : "Open order ticket"}
           </Button>
         </>
       )}
@@ -600,7 +628,7 @@ function Desk({
       {modal === "sheet" && (
         <Modal title="Trade" sheet close={() => setModal(null)}>
           {ticket}
-          {row && <PayoffPanel row={row} quantity={quantity} analytics={data} now={now} />}
+          {payoff}
         </Modal>
       )}
       {modal === "wallet" && (
@@ -611,7 +639,7 @@ function Desk({
               <p>
                 {currentAccount
                   ? fmt(currentAccount.cash) +
-                    " USDA · " +
+                    " USDA and " +
                     (currentAccount.lamports / 1e9).toFixed(4) +
                     " devnet SOL"
                   : "Loading balances…"}
@@ -624,34 +652,11 @@ function Desk({
           {copyMsg && <p role="status">{copyMsg}</p>}
         </Modal>
       )}
-      {modal === "deposit" && (
-        <Modal title="Deposit USDA" close={() => setModal(null)}>
-          <p>
-            Send devnet USDA to your connected wallet or claim it from the faucet.
-          </p>
-          {owner ? (
-            <>
-              <label>
-                Receiving wallet<code className="address">{owner}</code>
-              </label>
-              <Button variant="outline" onClick={() => copy(owner)}>
-                <Copy size={14} /> Copy wallet
-              </Button>
-            </>
-          ) : (
-            <Button onClick={showWallet}>
-              <WalletIcon size={15} /> Connect wallet
-            </Button>
-          )}
-          {chain && (
-            <label>
-              Accepted devnet mint<code className="address">{chain.mint}</code>
-              <Button variant="outline" onClick={() => copy(chain.mint)}>Copy mint</Button>
-            </label>
-          )}
-          <Button variant="outline" onClick={() => { setModal(null); navigate("Faucet"); }}>Open faucet</Button>
-          <p>{copyMsg}</p>
-        </Modal>
+      {signer && (modal === "deposit" || modal === "withdraw") && (
+        <WalletFunds tradingBalance={tradingBalance} initialMode={modal === "withdraw" ? "Withdraw" : "Deposit"} key={owner ?? "guest"} owner={signer} mint={chain?.mint}
+          disabled={busy || pending} connect={showWallet} close={() => setModal(null)}
+          faucet={() => { setModal(null); navigate("Faucet"); }}
+          submit={order => void transact(order)} status={msg} />
       )}
     </App>
   );

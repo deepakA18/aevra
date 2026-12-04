@@ -6,14 +6,19 @@ export function MarketPanel({
   picker,
   chart,
   chain,
+  view,
+  onViewChange,
 }: {
   picker: ReactNode;
   chart: ReactNode;
   chain: ReactNode;
+  view: "chart" | "strikes";
+  onViewChange: (view: "chart" | "strikes") => void;
 }) {
   return (
     <Tabs
-      defaultValue="chart"
+      value={view}
+      onValueChange={value => onViewChange(value === "strikes" ? "strikes" : "chart")}
       render={<section />}
       className="panel market-panel gap-0"
     >

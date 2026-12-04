@@ -56,7 +56,7 @@ export function DeskDivider({ axis }: { axis: "width" | "height" }) {
       aria-controls="trade-market"
       aria-valuenow={percent}
       tabIndex={0}
-      title={name + " · Drag to resize, double-click to reset"}
+      title={name + ". Drag to resize, double-click to reset"}
       onDoubleClick={(e) => resize(e.currentTarget, null)}
       onPointerDown={(e) => {
         if (e.button !== 0) return;

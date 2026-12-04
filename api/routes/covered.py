@@ -69,13 +69,13 @@ class LiquidityTicket(BaseModel):
     minimum: int = Field(default=0, ge=0, le=2**53 - 1)
 
 
-def pack(rpc, payer, ixs, pair=None, *, simulate=False):
+def pack(rpc, payer, ixs, *, signers=(), simulate=False):
     block = rpc.get_latest_blockhash().value
     tx = Transaction.new_unsigned(Message.new_with_blockhash(ixs, payer, block.blockhash))
-    if pair:
-        tx.partial_sign([pair], block.blockhash)
     if len(bytes(tx)) > 1232:
         raise HTTPException(409, "Transaction exceeds the Solana packet limit")
+    if signers:
+        tx.partial_sign(signers, block.blockhash)
     if (
         simulate
         and rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value.err

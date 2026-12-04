@@ -91,7 +91,7 @@ const Splitter = React.memo(function Splitter({ dir, onDelta, onReset }: Splitte
         background: hot || dragging ? 'rgba(0,229,255,0.12)' : 'transparent',
         transition: 'background 0.12s', touchAction: 'none',
       }}
-      title={onReset ? 'Drag to resize · double-click to reset' : 'Drag to resize'}
+      title={onReset ? 'Drag to resize. Double-click to reset.' : 'Drag to resize'}
     >
       <div style={{
         width: dir === 'h' ? 1 : '100%',

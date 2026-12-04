@@ -73,7 +73,7 @@ export default function PaperPortfolio({
         <h2>Open positions</h2>
         {open.length ? (
           <table>
-            <caption>Open lots · amounts in USDC</caption>
+            <caption>Open lots (USDC)</caption>
             <thead>
               <tr>
                 {[
@@ -95,7 +95,7 @@ export default function PaperPortfolio({
                 return (
                   <tr key={lot.id}>
                     <td>
-                      SOL {lot.strike} {lot.kind} · {lot.id.slice(0, 8)}
+                      SOL {lot.strike} {lot.kind} ({lot.id.slice(0, 8)})
                     </td>
                     <td>{lot.held}</td>
                     <td>{mark ? cash(mark.bid_micro) : '—'}</td>
@@ -128,7 +128,7 @@ export default function PaperPortfolio({
               {base === '/app/paper'
                 ? 'Executed paper trades'
                 : 'Executed pilot trades'}{' '}
-              · amounts in USDC
+              (USDC)
             </caption>
             <thead>
               <tr>
@@ -153,7 +153,7 @@ export default function PaperPortfolio({
                   <tr key={trade.id}>
                     <td>{new Date(trade.time_ms).toLocaleString()}</td>
                     <td>
-                      SOL {lot.strike} {lot.kind} · {lot.id.slice(0, 8)}
+                      SOL {lot.strike} {lot.kind} ({lot.id.slice(0, 8)})
                     </td>
                     <td>
                       {trade.close_reason === 'funding_depletion'

@@ -641,7 +641,7 @@ const OptionChainPanel = React.memo(function OptionChainPanel({
           fontFamily: MONO, fontSize: 11, color: GRAY, minWidth: 480, whiteSpace: 'nowrap',
         }}>
           <span>{filteredStrikes.length} STRIKES </span>
-          <span>CLICK <span style={{ color: GREEN }}>BID</span> TO SELL · CLICK <span style={{ color: RED }}>ASK</span> TO BUY</span>
+          <span>CLICK <span style={{ color: GREEN }}>BID</span> TO SELL OR CLICK <span style={{ color: RED }}>ASK</span> TO BUY</span>
         </div>
       </div>
     </div>

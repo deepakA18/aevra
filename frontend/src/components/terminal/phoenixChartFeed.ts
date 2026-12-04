@@ -14,7 +14,7 @@ const instruments = assets.flatMap((symbol) =>
     symbol,
     source,
     ticker: ticker(symbol, source),
-    description: symbol + " perpetual · " + source + " price",
+    description: symbol + " perpetual (" + source + " price)",
   })),
 );
 const supported = Object.keys(resolutions);

@@ -45,7 +45,7 @@ let themeTransition: ViewTransition | undefined;
 export const useThemeStore = create<ThemeStore>()(
   persist(
     (set) => ({
-      mode: /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|faucet))?\/?$/.test(location.pathname) ? 'dark' : 'light',
+      mode: location.pathname === '/' || /^\/app(?:\/devnet)?(?:\/(?:trade|portfolio|faucet))?\/?$/.test(location.pathname) ? 'dark' : 'light',
       toggle: () => {
         const switchMode = () => set(s => ({ mode: s.mode === 'light' ? 'dark' : 'light' }));
         const root = document.documentElement;

@@ -19,7 +19,7 @@ from spl.token.instructions import create_idempotent_associated_token_account as
 from spl.token.instructions import get_associated_token_address as ata
 
 from api.routes import covered
-from engine.capped_maker import allocate, hourly_candles
+from engine.capped_maker import allocate, hourly_candles, inventory_quote, phoenix
 from engine.capped_pricing import (
     HOUR_MS,
     Position,
@@ -30,10 +30,12 @@ from engine.capped_pricing import (
     realized_volatility,
     strike_ladder,
 )
+from engine.covered_maker import covered_ask, mark_for
 from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, owned
 from exchange.capped_options import ASSETS, POSITION_SPACE
 from exchange.covered_market import covered_side, listings, read_pool
+from exchange.covered_options import SOL
 
 router = APIRouter(prefix="/devnet")
 router.include_router(covered.router)
@@ -118,53 +120,64 @@ def chart_inputs(symbol, epoch):
 def analytics(symbol: str):
     if symbol not in ASSETS:
         raise HTTPException(404, "Unknown underlying")
-    epoch = int(time.time()) // 900 * 900
+    now = int(time.time())
+    epoch = now // 900 * 900
     try:
         candles, sigma = chart_inputs(symbol, epoch)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(503, "Phoenix candle history unavailable") from exc
-    rows = market().snapshot()[3]
-    greeks = {}
-    indicative_greeks = {}
-    fixing = round(candles[-1]["price"] * 1_000_000) if candles else None
-    for s in rows:
-        if s.symbol != symbol:
-            continue
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        candles, sigma = [], None
+    try:
+        fixing, model_time = phoenix(symbol)
+        source = "oracle"
+    except (httpx.HTTPError, ArithmeticError, ValueError, KeyError, TypeError):
+        fixing = round(candles[-1]["price"] * 1_000_000) if candles else None
+        model_time = candles[-1]["time"] if candles else None
+        source = "hourly_close" if candles else None
+
+    m = market()
+    rows = [s for s in m.snapshot()[3] if s.symbol == symbol]
+    contracts = [(s, None) for s in rows]
+    pools = listings(m) if symbol == "SOL" else {}
+    for side in pools:
+        contracts.extend((s, side) for s in read_pool(m, side).series.values())
+
+    greeks, indicative_greeks, series_models = {}, {}, {}
+    for s, side in contracts:
         if s.touched:
-            # Redemption is fixed even if the reference subsequently reverses.
             greeks[s.address] = dict(
                 delta=0.0, gamma=0.0, vega=0.0, volga=0.0, vanna=0.0, theta=0.0, observed=s.observed
             )
-        elif sigma is None:
             continue
-        elif s.spot > 0 and s.observed // 900 * 900 == epoch:
-            greeks[s.address] = dict(
-                **bounded_greeks(s.spot, s.strike, s.cap, sigma), observed=s.observed
-            )
-        elif fixing is not None and fixing > 0:
-            indicative_greeks[s.address] = bounded_greeks(fixing, s.strike, s.cap, sigma)
-    anchor = next((s.strike for s in rows if s.symbol == symbol), None)
+        if sigma is None:
+            continue
+        if fixing:
+            model = chain_model(fixing, s.strike, s.cap, sigma, side)
+            series_models[s.address] = model
+        if s.spot > 0 and epoch <= s.observed <= now and now - s.observed <= 60:
+            sample = bounded_greeks(s.spot, s.strike, s.cap, sigma)
+            if side == "call":
+                sample["delta"] += 1
+            greeks[s.address] = dict(**sample, observed=s.observed)
+        elif fixing:
+            indicative_greeks[s.address] = model["greeks"]
+
     models = {}
-    if anchor and fixing is not None and sigma is not None:
-        for strike in strike_ladder(anchor):
+    if rows and fixing and sigma is not None:
+        for strike in strike_ladder(rows[0].strike):
             models[strike] = {}
             for side, cap in (("call", 2 * strike), ("put", 0)):
-                mark, delta = bounded_mark(fixing, strike, cap, sigma)
-                models[strike][side] = {"mark": mark, "delta": delta}
-    if symbol == "SOL" and sigma is not None:
-        for side in listings(market()):
-            for s in read_pool(market(), side).series.values():
-                same_epoch = s.spot > 0 and s.observed // 900 * 900 == epoch
-                spot = s.spot if same_epoch else fixing
-                if not spot:
-                    continue
-                sample = bounded_greeks(spot, s.strike, 0, sigma)
-                if side == "call":
-                    sample["delta"] += 1
-                if same_epoch:
-                    greeks[s.address] = dict(**sample, observed=s.observed)
-                else:
-                    indicative_greeks[s.address] = sample
+                model = chain_model(
+                    fixing,
+                    strike,
+                    0 if side in pools else cap,
+                    sigma,
+                    side if side in pools else None,
+                )
+                models[strike][side] = dict(
+                    mark=model["mark"],
+                    delta=model["greeks"]["delta"],
+                    gamma=model["greeks"]["gamma"],
+                )
     return dict(
         symbol=symbol,
         candles=candles,
@@ -173,8 +186,36 @@ def analytics(symbol: str):
         greeks=greeks,
         indicative_greeks=indicative_greeks,
         ladder_models=models,
-        model_time=candles[-1]["time"] if candles else None,
+        series_models=series_models,
+        model_time=model_time,
+        model_source=source,
+        model_spot=fixing,
     )
+
+
+def chain_model(spot, strike, cap, sigma, pool_side):
+    """Indicative one-contract values in micro-USD. No inventory or executable size."""
+    greeks = bounded_greeks(spot, strike, cap, sigma)
+    if pool_side == "call":
+        greeks["delta"] += 1
+        mark = mark_for("call", spot, strike, sigma)
+        close = max(mark, max(0, spot - strike) * SOL // spot)
+        ask = covered_ask(mark, close, SOL)
+        return dict(
+            mark=mark * spot // SOL,
+            close=close * spot // SOL,
+            ask=ask * spot // SOL if ask > close else None,
+            greeks=greeks,
+        )
+    mark, delta = bounded_mark(spot, strike, cap, sigma)
+    maximum = cap - strike if cap else strike
+    # The bounded model already floors its mark at gross intrinsic.
+    ask = (
+        covered_ask(mark, mark, maximum)
+        if pool_side == "put"
+        else inventory_quote(mark, maximum, delta, 0, 0)[0]
+    )
+    return dict(mark=mark, close=mark, ask=ask if ask > mark else None, greeks=greeks)
 
 
 @router.get("/portfolio/{wallet}")
@@ -216,8 +257,7 @@ def portfolio(wallet: str):
     }
 
 
-class Ticket(BaseModel):
-    wallet: str
+class TradeLeg(BaseModel):
     series: str
     revision: int = Field(default=0, ge=0, le=MAX_SAFE)
     quantity: int = Field(default=1, ge=1, le=MAX_SAFE)
@@ -225,53 +265,104 @@ class Ticket(BaseModel):
     minimum_net: int = Field(default=0, ge=0, le=MAX_SAFE)
 
 
-@router.post("/prepare")
-def prepare(t: Ticket):
+class Ticket(TradeLeg):
+    wallet: str
+
+
+class StrategyTicket(BaseModel):
+    wallet: str
+    legs: list[TradeLeg] = Field(min_length=2, max_length=8)
+
+
+def prepare_trades(wallet, legs):
     m = market()
-    buyer = public_key(t.wallet)
+    buyer = public_key(wallet)
     if not buyer.is_on_curve():
         raise HTTPException(422, "Wallet must sign the trade")
-    side = covered_side(m, t.series)
-    if side:
-        pool = read_pool(m, side)
-        now, free, s, c = pool.now, pool.state.free, pool.series[t.series], pool.client
-    else:
+    if len({leg.series for leg in legs}) != len(legs):
+        raise HTTPException(422, "Combine quantities for the same series")
+
+    @lru_cache(maxsize=None)
+    def snapshot(side):
+        if side:
+            pool = read_pool(m, side)
+            return pool.client, pool.series, pool.now, pool.capacity
         now, free, _, rows = view_rows(m)
-        s = next((s for s in rows if s.address == t.series), None)
-        c = m.client
-    if not s:
-        raise HTTPException(404, "Unknown series")
-    if not side and not t.position and s.symbol == "SOL" and listings(m):
-        raise HTTPException(409, "Select a series backed by the SOL pilot vaults")
-    key = public_key(s.address)
-    pair = None
-    if t.position:
-        pk = public_key(t.position)
-        account = m.rpc.get_account_info(pk).value
-        if not account or account.owner != PROGRAM:
-            raise HTTPException(404, "Position unavailable")
-        p = Position.decode(pk, owned(account))
-        if p.buyer != t.wallet or p.series != s.address:
-            raise HTTPException(409, "Position does not match buyer and series")
-        net, _ = s.proceeds(p.quantity, p.entry_index, now)
-        if net < t.minimum_net or not (s.touched or 0 <= now - s.observed <= 60):
-            raise HTTPException(409, "Close price unavailable or below minimum")
-        ixs = [ensure_ata(buyer, buyer, c.mint), c.close(key, pk, buyer, t.minimum_net)]
-    else:
-        if t.revision != s.revision or t.quantity > (pool.capacity(s) if side else s.capacity(now, free)):
-            raise HTTPException(409, "Quote expired or insufficient maker capacity")
-        pair = Keypair()
-        pk = pair.pubkey()
-        ixs = [
-            allocate(m.rpc, buyer, pk, POSITION_SPACE, PROGRAM),
-            ensure_ata(buyer, c.custody(pk)[0], c.mint),
-            c.open(key, pk, buyer, s.revision, t.quantity),
-        ]
-        if side and c.inverse:
-            ixs = c.fund_wallet(
-                buyer, t.quantity * s.ask, covered.token_balance(m, buyer, c.mint)
-            ) + ixs
-    return {**covered.pack(m.rpc, buyer, ixs, pair, simulate=bool(side)), "position": str(pk)}
+        return m.client, {s.address: s for s in rows}, now, lambda s: s.capacity(now, free)
+
+    opens, closes, signers, positions = [], [], [], []
+    wrap_required = 0
+    sol_close_minimum = 0
+    close_mints = set()
+    call_client = None
+    for leg in legs:
+        side = covered_side(m, leg.series)
+        c, rows, now, capacity = snapshot(side)
+        s = rows.get(leg.series)
+        if not s:
+            raise HTTPException(404, "Unknown series")
+        key = public_key(s.address)
+        if leg.position:
+            pk = public_key(leg.position)
+            account = m.rpc.get_account_info(pk).value
+            if not account or account.owner != PROGRAM:
+                raise HTTPException(404, "Position unavailable")
+            p = Position.decode(pk, owned(account))
+            if p.buyer != wallet or p.series != s.address:
+                raise HTTPException(409, "Position does not match buyer and series")
+            net, _ = s.proceeds(p.quantity, p.entry_index, now)
+            if net < leg.minimum_net or not (s.touched or 0 <= now - s.observed <= 60):
+                raise HTTPException(409, "Close price unavailable or below minimum")
+            if c.mint not in close_mints:
+                closes.append(ensure_ata(buyer, buyer, c.mint))
+                close_mints.add(c.mint)
+            closes.append(c.close(key, pk, buyer, leg.minimum_net))
+            if side == "call":
+                sol_close_minimum += leg.minimum_net
+        else:
+            if not side and s.symbol == "SOL" and listings(m):
+                raise HTTPException(409, "Select a series backed by the SOL pilot vaults")
+            if leg.revision != s.revision or leg.quantity > capacity(s):
+                raise HTTPException(409, "Quote expired or insufficient maker capacity")
+            pair = Keypair()
+            pk = pair.pubkey()
+            signers.append(pair)
+            opens.extend(
+                [
+                    allocate(m.rpc, buyer, pk, POSITION_SPACE, PROGRAM),
+                    ensure_ata(buyer, c.custody(pk)[0], c.mint),
+                    c.open(key, pk, buyer, s.revision, leg.quantity),
+                ]
+            )
+            if side == "call":
+                call_client = c
+                wrap_required += leg.quantity * s.ask
+        positions.append(str(pk))
+
+    funding = []
+    if call_client:
+        wrapped = covered.token_balance(m, buyer, call_client.mint)
+        funding = call_client.fund_wallet(buyer, wrap_required, wrapped + sol_close_minimum)
+    packet = covered.pack(
+        m.rpc,
+        buyer,
+        closes + funding + opens,
+        signers=signers,
+        simulate=len(legs) > 1 or bool(covered_side(m, legs[0].series)),
+    )
+    return packet, positions
+
+
+@router.post("/prepare")
+def prepare(t: Ticket):
+    packet, positions = prepare_trades(t.wallet, [t])
+    return {**packet, "position": positions[0]}
+
+
+@router.post("/strategy/prepare")
+def prepare_strategy(t: StrategyTicket):
+    packet, positions = prepare_trades(t.wallet, t.legs)
+    return {**packet, "positions": positions}
 
 
 def faucet_state(wallet):

@@ -6,9 +6,11 @@ import {
   type PointerEvent,
 } from "react";
 import { Crosshair } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { DraftLeg } from "./StrategyTicket";
 import { fmt, isCall, grossClosePrice, valid, type Row, type Analytics } from "./model";
 
-const book = ["Bid / close", "Mark", "Ask"] as const;
+const book = ["Bids", "Mark", "Ask"] as const;
 const details = [
   "Size",
   "Delta",
@@ -19,58 +21,64 @@ const details = [
 const putMetrics = [...book, ...details];
 const callMetrics = [...[...details].reverse(), ...book];
 type Metric = (typeof book)[number] | (typeof details)[number];
-const bidHelp =
+const closeHelp =
   "Gross close value per contract before accrued funding. Available to existing holders.";
 
 function QuoteCell({
   side,
   value,
+  estimate,
   label,
   selected,
   onSelect,
 }: {
   side: "bid" | "ask";
   value?: number;
+  estimate?: number | null;
   label: string;
   selected?: boolean;
   onSelect?: () => void;
 }) {
   const node = useRef<HTMLSpanElement>(null);
-  const previous = useRef(value);
+  // Estimates are displayed to the nearest cent (10,000 micro-USD).
+  const displayPrice = value ?? (estimate == null ? null : Math.round(estimate / 10_000) * 10_000);
+  const text = displayPrice == null ? "—" : fmt(displayPrice);
+  const previous = useRef(displayPrice);
   useEffect(() => {
     const last = previous.current;
-    previous.current = value;
+    previous.current = displayPrice;
     if (
       last == null ||
-      value == null ||
-      last === value ||
+      displayPrice == null ||
+      last === displayPrice ||
       !node.current?.getClientRects().length ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     )
       return;
-    const direction = value > last ? "--desk-gain" : "--desk-loss";
     const animation = node.current.animate(
       [
-        { backgroundColor: `color-mix(in srgb, var(${direction}) 30%, transparent)` },
-        { backgroundColor: "transparent" },
+        { backgroundColor: "var(--quote-color)", color: "var(--desk-panel)" },
+        { backgroundColor: "transparent", color: "var(--quote-color)" },
       ],
-      { duration: 480, easing: "ease-out" },
+      { duration: 650, easing: "ease-out" },
     );
     return () => animation.cancel();
-  }, [side, value]);
-  const text = value == null ? "—" : fmt(value);
+  }, [displayPrice]);
+  const indicative = value == null && estimate != null;
+  const help = indicative ? `Model estimate ${text} USD (unavailable for execution). ${label}`
+    : value != null ? `${text} USD. ${label}` : label;
   const content = (
-    <span className="quote-price" ref={node}>
+    <span className="quote-price" ref={node} data-empty={displayPrice == null || undefined}>
       {text}
     </span>
   );
   return onSelect ? (
     <button
-      className="book-quote quote-ask chain-select"
+      className={"book-quote quote-" + side + " chain-select"}
       data-available={value != null}
       aria-pressed={selected}
-      aria-label={label}
-      title={value == null ? label : label + " · Ask " + text + " USD"}
+      aria-label={help}
+      title={help}
       onClick={onSelect}
     >
       {content}
@@ -79,7 +87,7 @@ function QuoteCell({
     <span
       className={"book-quote quote-" + side}
       data-available={value != null}
-      title={value == null ? label : label + " " + text + " USD."}
+      title={help}
     >
       {content}
     </span>
@@ -93,6 +101,11 @@ export function OptionChainPanel({
   row,
   select,
   analytics,
+  strategy,
+  toggleStrategy,
+  selectLeg,
+  heldSeries,
+  blocked,
 }: {
   rows: Row[];
   planned?: number[];
@@ -100,6 +113,11 @@ export function OptionChainPanel({
   row: Row;
   select: (s: string) => void;
   analytics: Analytics | null;
+  strategy: DraftLeg[] | null;
+  toggleStrategy: () => void;
+  selectLeg: (row: Row, close: boolean) => void;
+  heldSeries: Set<string>;
+  blocked: boolean;
 }) {
   const ladder = useRef<HTMLDivElement>(null);
   const centeredMarket = useRef("");
@@ -114,7 +132,9 @@ export function OptionChainPanel({
   const allStrikes = [
     ...new Set([...planned, ...rows.map((r) => r.strike)]),
   ].sort((a, b) => a - b);
-  const reference = referenceSpot || row.strike;
+  const reference = analytics?.model_spot || referenceSpot || row.strike;
+  const referenceTime = analytics?.model_time
+    ? new Date(analytics.model_time * 1000).toLocaleTimeString() : undefined;
   const atm = allStrikes.reduce(
     (best, k) =>
       Math.abs(k - reference) < Math.abs(best - reference) ? k : best,
@@ -130,7 +150,7 @@ export function OptionChainPanel({
     ),
   );
   const strikes = allStrikes.slice(start, start + size);
-  const centerKey = row.symbol + "/" + count;
+  const centerKey = row.symbol + "/" + count + "/" + Boolean(analytics?.model_spot || referenceSpot);
   const levels = strikes.flatMap((strike) => {
     const calls = rows
       .filter((r) => r.strike === strike && isCall(r))
@@ -220,18 +240,22 @@ export function OptionChainPanel({
     e.currentTarget.scrollTop = origin.top - dy;
   }
   function cell(contract: Row, metric: Metric) {
+    const leg = strategy?.find(item => item.series === contract.address);
     const live = valid(contract);
+    const model = analytics?.series_models?.[contract.address];
+    const age = Math.floor(Date.now() / 1000) - contract.observed;
+    const currentMark = contract.touched || (contract.observed > 0 && age >= 0 && age <= 60);
     switch (metric) {
-      case "Bid / close": {
-        const age = Math.floor(Date.now() / 1000) - contract.observed;
-        const closeable =
-          contract.touched || (contract.observed > 0 && age >= 0 && age <= 60);
+      case "Bids": {
         return (
           <QuoteCell
             key={contract.address}
             side="bid"
-            value={closeable ? grossClosePrice(contract) : undefined}
-            label={bidHelp}
+            value={currentMark ? grossClosePrice(contract) : undefined}
+            estimate={model?.close}
+            label={closeHelp}
+            selected={!!leg?.position}
+            onSelect={strategy && heldSeries.has(contract.address) && !blocked ? () => selectLeg(contract, true) : undefined}
           />
         );
       }
@@ -241,15 +265,17 @@ export function OptionChainPanel({
             key={contract.address}
             side="ask"
             value={live && contract.capacity > 0 ? contract.ask : undefined}
-            selected={contract.address === row.address}
-            onSelect={() => select(contract.address)}
+            estimate={contract.touched ? undefined : model?.ask}
+            selected={strategy ? !!leg && !leg.position : contract.address === row.address}
+            onSelect={strategy ? blocked ? undefined : () => selectLeg(contract, false) : () => select(contract.address)}
             label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.inverse ? "SOL-settled call" : contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
           />
         );
       case "Mark":
+        if (currentMark) return fmt(contract.mark, 2);
+        if (model) return <span title={`Model mark at ${referenceTime}`}>{fmt(model.mark, 2)}</span>;
         return contract.observed
-          ? fmt(contract.mark, 2)
-          : plannedCell(contract.strike, isCall(contract) ? "call" : "put", metric);
+          ? <span title="Last published mark">{fmt(contract.mark, 2)}</span> : "—";
       case "Size":
         return live ? contract.capacity : 0;
       case "Funding / h":
@@ -262,25 +288,28 @@ export function OptionChainPanel({
       default: {
         const greek = analytics?.greeks[contract.address];
         const age = greek ? Date.now() / 1000 - greek.observed : Infinity;
-        return greek && age >= 0 && age <= 60
-          ? greek[metric === "Delta" ? "delta" : "gamma"].toPrecision(4)
-          : "—";
+        const key = metric === "Delta" ? "delta" : "gamma";
+        if (contract.touched) return "0";
+        if (greek && age >= 0 && age <= 60) return greek[key].toPrecision(4);
+        const sample = model?.greeks ?? analytics?.indicative_greeks?.[contract.address];
+        return sample ? <span title={`Model ${metric.toLowerCase()} at ${referenceTime}`}>{sample[key].toPrecision(4)}</span> : "—";
       }
     }
   }
   function plannedCell(strike: number, side: "call" | "put", metric: Metric) {
     const model = analytics?.ladder_models?.[strike]?.[side];
-    if (metric === "Ask" || metric === "Bid / close")
+    if (metric === "Ask" || metric === "Bids")
       return (
         <QuoteCell
           side={metric === "Ask" ? "ask" : "bid"}
           label="Unlisted strike"
         />
       );
-    if (metric === "Max payout") return fmt(strike);
+    if (metric === "Max payout") return side === "call" && rows.some(r => r.inverse) ? "1 SOL" : fmt(strike);
     if (model && metric === "Mark")
       return <span title="Indicative model value">{fmt(model.mark, 2)}</span>;
     if (model && metric === "Delta") return model.delta.toPrecision(4);
+    if (model?.gamma != null && metric === "Gamma") return model.gamma.toPrecision(4);
     return "—";
   }
   const interaction = {
@@ -311,7 +340,7 @@ export function OptionChainPanel({
                 <th
                   key={m}
                   scope="col"
-                  title={m === "Bid / close" ? bidHelp : undefined}
+                  title={m === "Bids" ? closeHelp : undefined}
                 >
                   {m}
                 </th>
@@ -322,9 +351,9 @@ export function OptionChainPanel({
             {levels.map((level) => (
               <tr
                 key={level.key}
-                data-selected={level[side]?.address === row.address}
+                data-selected={strategy ? strategy.some(l => l.series === level[side]?.address) : level[side]?.address === row.address}
                 data-itm={
-                  !!referenceSpot &&
+                  !!(analytics?.model_spot || referenceSpot) &&
                   (side === "call"
                     ? level.strike < reference
                     : level.strike > reference)
@@ -374,13 +403,19 @@ export function OptionChainPanel({
           <Crosshair size={14} />
           Center ATM
         </button>
+        <Button size="sm" variant="outline" aria-pressed={strategy !== null} disabled={blocked}
+          onClick={toggleStrategy}>{strategy ? "Exit strategy" : "Build strategy"}</Button>
         <small>
-          Model vol{" "}
+          {analytics?.model_spot ? <span title={`Reference at ${referenceTime}`}>
+            Phoenix {analytics.model_source === "oracle" ? "oracle" : "hourly close"} <b>${fmt(analytics.model_spot, 2)}</b>
+          </span> : null}
+          <span>{rows.filter(r => r.capacity > 0 && valid(r)).length} live asks</span>
+          <span>Model vol{" "}
           <b>
             {analytics?.model_vol != null
               ? (analytics.model_vol * 100).toFixed(1) + "%"
               : "—"}
-          </b>
+          </b></span>
         </small>
       </div>
       <div className="ladder-titles">
@@ -415,10 +450,10 @@ export function OptionChainPanel({
                 >
                   <th scope="row">
                     {fmt(level.strike)}
-                    {referenceSpot && level.strike === atm ? (
+                    {(analytics?.model_spot || referenceSpot) && level.strike === atm ? (
                       <small
                         title={
-                          "Nearest to observed spot $" + fmt(referenceSpot)
+                          "Nearest to reference spot $" + fmt(reference)
                         }
                       >
                         ATM
