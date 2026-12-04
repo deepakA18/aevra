@@ -1,0 +1,27 @@
+{
+  "mode": "LiteSVM",
+  "seed": 20261205,
+  "markets": [
+    "BTC",
+    "SOL",
+    "ETH",
+    "GOLD",
+    "NVDA"
+  ],
+  "signing_threads": 12,
+  "sbf_sha256": "6f630706f2f0cd49b597462fa2b260f446dff89f722f41bb216e76e412d405f3",
+  "status": "passed",
+  "final_slots": {
+    "BTC:call": 0,
+    "BTC:put": 0,
+    "SOL:call": 0,
+    "SOL:put": 0,
+    "ETH:call": 0,
+    "ETH:put": 0,
+    "GOLD:call": 0,
+    "GOLD:put": 0,
+    "NVDA:call": 0,
+    "NVDA:put": 0
+  },
+  "transactions": 16378
+}

@@ -204,11 +204,16 @@ async def start(role):
     if not symbols:
         raise ValueError("Missing devnet maker pools")
 
-    async def publisher(symbol, sides, signer, legacy=False):
+    async def publisher(symbol, sides, legacy=False):
         exponent = None
+        signer = None
 
         async def update():
-            nonlocal exponent
+            nonlocal exponent, signer
+            if signer is None:
+                role = "PUBLISHER" if legacy else "PUBLISHER_" + symbol
+                keyfile = "publisher.json" if legacy else f"feed-{symbol}.json"
+                signer = worker_key(role, DEFAULT_KEYS / keyfile)
             try:
                 fresh = await asyncio.wait_for(calibrated_exponent(symbol), timeout=2)
                 if fresh is not None:
@@ -223,7 +228,7 @@ async def start(role):
                 publish_marks, m, symbol, sides, payer, signer, exponent, legacy=legacy
             )
 
-        await periodic(symbol + " publisher", PERIOD, update)
+        await periodic(symbol + (" legacy publisher" if legacy else " publisher"), PERIOD, update)
 
     jobs = []
     if role == "covered-maker":
@@ -234,8 +239,7 @@ async def start(role):
         sides = [k for k, v in specs.items() if v.get("market") == symbol]
         if role == "mark-publisher":
             jobs.append(periodic(symbol + " calibration", 30, lambda s=symbol: calibrate(s)))
-            feed = worker_key("PUBLISHER_" + symbol, DEFAULT_KEYS / f"feed-{symbol}.json")
-            jobs.append(publisher(symbol, sides, feed))
+            jobs.append(publisher(symbol, sides))
         else:
             jobs.append(
                 periodic(
@@ -245,8 +249,7 @@ async def start(role):
                 )
             )
     if role == "mark-publisher" and m.config.get("covered"):
-        legacy_feed = worker_key("PUBLISHER", DEFAULT_KEYS / "publisher.json")
-        jobs.append(publisher("SOL", list(m.config["covered"]), legacy_feed, True))
+        jobs.append(publisher("SOL", list(m.config["covered"]), legacy=True))
     await asyncio.gather(*jobs)
 
 

@@ -39,10 +39,10 @@ def decode_fills(record, c, allowed, signature, slot):
         if keys[ix["programIdIndex"]] != str(PROGRAM):
             continue
         data = b58decode(ix["data"])
-        if data[:1] not in (b"\x06", b"\x07"):
+        if data[:1] not in (b"\x06", b"\x07", b"\x10"):
             continue
         vault, series, pos, buyer, wallet, mint, _, _, _, escrow, _ = [
-            keys[i] for i in ix["accounts"]
+            keys[i] for i in ix["accounts"][:11]
         ]
         if vault != str(c.vault) or mint != str(c.mint) or series not in allowed:
             continue
@@ -60,7 +60,7 @@ def decode_fills(record, c, allowed, signature, slot):
                     cash -= amount
                 if (src, dst) == (escrow, wallet):
                     cash += amount
-        opening = data[0] == 6
+        opening = data[0] in (6, 16)
         trades.append(
             dict(
                 vault=vault,

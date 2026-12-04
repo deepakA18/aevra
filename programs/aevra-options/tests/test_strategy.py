@@ -5,21 +5,25 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+from base58 import b58encode
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from solders.hash import Hash
+from solders.instruction import Instruction
 from solders.keypair import Keypair
 from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction
 from solders.transaction_metadata import FailedTransactionMetadata
+from solders.transaction_status import InstructionErrorCustom, TransactionErrorInstructionError
 from spl.token.instructions import create_idempotent_associated_token_account as ensure_ata
 from test_escrow import Market
 
 from api.routes import capped
-from engine import rfq_service
+from engine import capped_indexer, rfq_service
 from engine.capped_pricing import Series
 from exchange import capped_market
-from exchange.capped_options import SERIES_SPACE, USDC
+from exchange.capped_options import POSITION_SPACE, SERIES_SPACE, USDC
 from exchange.covered_options import PropClient
 
 
@@ -120,7 +124,9 @@ def test_strategy_fills_or_rolls_back_every_leg(monkeypatch):
     assert market.tokens(market.wallet(market.buyer)) == cash - 6 * USDC
 
 
-def test_on_demand_maker_signs_exact_strategy(monkeypatch):
+@pytest.mark.parametrize("atomic", [False, True])
+def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
+    monkeypatch.setenv("AEVRA_ATOMIC_RFQ", "1" if atomic else "0")
     market = Market()
     vm = market.vm
     maker, buyer, payer, feed = (
@@ -224,25 +230,100 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch):
     with pytest.raises(HTTPException, match="Maker authority"):
         capped.prepare_trades(str(maker), legs, rfq_maker=market.maker)
 
+    if atomic:
+        # Reject an unrelated signer, an oversized validity window and a quote below the mark.
+        key = Pubkey.from_string(legs[0].series)
+        ask = legs[0].max_unit_premium
+        for authority, price, deadline, err in [
+            (market.publisher, ask, 1030, None),
+            (market.maker, ask, 1031, 6001),
+            (market.maker, 1, 1030, 6002),
+        ]:
+            pair = Keypair()
+            market.send(
+                [
+                    market.allocate(pair, POSITION_SPACE),
+                    ensure_ata(payer, client.custody(pair.pubkey())[0], client.mint),
+                    client.open_rfq(
+                        key, pair.pubkey(), buyer, authority.pubkey(), price, 1, 1000, deadline
+                    ),
+                ],
+                pair,
+                market.buyer,
+                authority,
+                fail=True,
+                error=err,
+            )
+            assert vm.get_account(pair.pubkey()) is None and view().state.live == 0
+
     winning, opened = prepare()
-    competing, discarded = prepare()
+    # Use the same compiled instructions the indexer receives from finalized blocks.
+    msg = winning.message
+    record = {
+        "meta": {"err": None, "innerInstructions": []},
+        "transaction": {
+            "message": {
+                "accountKeys": [str(k) for k in msg.account_keys],
+                "instructions": [
+                    {
+                        "programIdIndex": ix.program_id_index,
+                        "accounts": list(ix.accounts),
+                        "data": b58encode(ix.data),
+                    }
+                    for ix in msg.instructions
+                ],
+            }
+        },
+    }
+    monkeypatch.setattr(capped_indexer, "PROGRAM", market.program)
+    fills = capped_indexer.decode_fills(record, client, series, str(winning.signatures[0]), 1)
+    assert [(f["position"], f["action"], f["quantity"]) for f in fills] == [
+        (str(pk), "buy", 1) for pk in opened
+    ]
+    competing, second = prepare()
     assert view().state.live == 0
     assert not isinstance(vm.send_transaction(winning), FailedTransactionMetadata)
-    assert isinstance(vm.send_transaction(competing), FailedTransactionMetadata)
+    assert isinstance(vm.send_transaction(competing), FailedTransactionMetadata) == (not atomic)
     assert all(vm.get_account(k) for k in opened)
-    assert all(vm.get_account(k) is None for k in discarded)
-    assert all(s.remaining == 0 and s.revision == 1 for s in view().series.values())
-    assert view().state.live == 2
-    closing = [
-        leg.model_copy(update={"position": str(p), "minimum_net": 0, "max_unit_premium": None})
-        for leg, p in zip(legs, opened, strict=True)
-    ]
-    packet, _ = capped.prepare_order(str(buyer), closing)
-    tx = Transaction.from_bytes(base64.b64decode(packet["transaction"]))
-    assert len(tx.signatures) == 1
-    tx.partial_sign([market.buyer], tx.message.recent_blockhash)
-    assert not isinstance(vm.send_transaction(tx), FailedTransactionMetadata)
+    assert all((vm.get_account(k) is not None) == atomic for k in second)
+    assert all(s.remaining == 0 and s.revision == int(not atomic) for s in view().series.values())
+    assert view().state.live == (4 if atomic else 2)
+    for positions in [opened, second] if atomic else [opened]:
+        closing = [
+            leg.model_copy(update={"position": str(p), "minimum_net": 0, "max_unit_premium": None})
+            for leg, p in zip(legs, positions, strict=True)
+        ]
+        packet, _ = capped.prepare_order(str(buyer), closing)
+        tx = Transaction.from_bytes(base64.b64decode(packet["transaction"]))
+        assert len(tx.signatures) == 1
+        tx.partial_sign([market.buyer], tx.message.recent_blockhash)
+        assert not isinstance(vm.send_transaction(tx), FailedTransactionMetadata)
     assert view().state.live == 0
     market.time(1061)
     with pytest.raises(HTTPException, match="Fresh mark"):
         prepare()
+
+
+@pytest.mark.parametrize(
+    "code,detail",
+    [
+        (6000, "Settlement mark is stale"),
+        (6001, "Quote expired"),
+        (6004, "Pool at pilot capacity"),
+        (6005, "Pool utilization limit"),
+    ],
+)
+def test_pilot_error_reaches_ticket(code, detail):
+    err = TransactionErrorInstructionError(0, InstructionErrorCustom(code))
+    rpc = SimpleNamespace(
+        get_latest_blockhash=lambda: SimpleNamespace(
+            value=SimpleNamespace(blockhash=Hash.default())
+        ),
+        simulate_transaction=lambda *a, **kw: SimpleNamespace(value=SimpleNamespace(err=err)),
+    )
+    for program, message in [(capped.PROGRAM, detail), (Pubkey.new_unique(), "Simulation failed")]:
+        with pytest.raises(HTTPException, match=message) as failure:
+            capped.covered.pack(
+                rpc, Keypair().pubkey(), [Instruction(program, b"", [])], simulate=True
+            )
+        assert failure.value.status_code == 409

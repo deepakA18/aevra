@@ -301,7 +301,13 @@ pub fn process(program: &Address, accounts: &mut [A], data: &[u8]) -> ProgramRes
             s.revision = add(s.revision, 1)?;
             s.write(series)
         }
-        6 => open(program, accounts, args),
+        6 => open(program, accounts, args, None),
+        16 => {
+            let (maker, trade) = accounts
+                .split_last_mut()
+                .ok_or(Error::NotEnoughAccountKeys)?;
+            open(program, trade, args, Some(maker))
+        }
         7 => settle(program, accounts, args),
         8 => claim_usda(program, accounts, args),
         15 => init_quota(program, accounts, args),
@@ -441,13 +447,17 @@ fn claim_usda(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResu
     .invoke_signed(&[Signer::from(&seeds)])
 }
 
-fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
+fn open(
+    program: &Address,
+    accounts: &mut [A],
+    args: &[u8],
+    rfq_maker: Option<&A>,
+) -> ProgramResult {
     let [vault, series, position, buyer, wallet, mint, va, treasury, pa, escrow, token_program] =
         accounts
     else {
         return Err(Error::NotEnoughAccountKeys);
     };
-    let [revision, quantity] = words(args)?;
     let mut v = pool::capital(vault, program)?;
     let mut s = Series::read(series, program)?;
     key(vault, &s.vault)?;
@@ -462,18 +472,33 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
     check_ata(wallet, buyer.address(), mint)?;
     let time = now()?;
     require(s.fresh_price(time), STALE_OBSERVATION)?;
-    require(time <= s.expiry, EXPIRED_QUOTE)?;
-    require(s.above_close_value(s.ask), ASK_BELOW_FLOOR)?;
-    require(
-        s.touched == 0
-            && revision != 0
-            && revision == s.revision
-            && quantity > 0
-            && quantity <= s.remaining,
-        Error::InvalidArgument,
-    )?;
-    let contribution = mul(s.maximum() - s.ask, quantity)?;
-    let premium = mul(s.ask, quantity)?;
+    let (ask, quantity) = if let Some(maker) = rfq_maker {
+        let [ask, quantity, issued_at, expiry] = words(args)?;
+        require(pool::is_prop(vault)?, Error::InvalidAccountData)?;
+        signer(maker)?;
+        key(maker, &v.maker)?;
+        require(
+            issued_at <= time
+                && time <= expiry
+                && expiry <= issued_at.saturating_add(30)
+                && expiry <= s.observed.saturating_add(FRESH_SECONDS),
+            EXPIRED_QUOTE,
+        )?;
+        require(ask <= s.maximum(), Error::InvalidArgument)?;
+        (ask, quantity)
+    } else {
+        let [revision, quantity] = words(args)?;
+        require(time <= s.expiry, EXPIRED_QUOTE)?;
+        require(
+            revision != 0 && revision == s.revision && quantity <= s.remaining,
+            Error::InvalidArgument,
+        )?;
+        (s.ask, quantity)
+    };
+    require(s.touched == 0 && quantity > 0, Error::InvalidArgument)?;
+    require(s.above_close_value(ask), ASK_BELOW_FLOOR)?;
+    let contribution = mul(s.maximum() - ask, quantity)?;
+    let premium = mul(ask, quantity)?;
     mul(s.maximum(), quantity)?; // The total must fit into one SPL account.
     v.free_usdc = v
         .free_usdc
@@ -500,8 +525,10 @@ fn open(program: &Address, accounts: &mut [A], args: &[u8]) -> ProgramResult {
         maker_lock: contribution,
         entry_index: s.index_at(time).to_le_bytes(),
     };
-    s.remaining -= quantity;
-    s.write(series)?;
+    if rfq_maker.is_none() {
+        s.remaining -= quantity;
+        s.write(series)?;
+    }
     pool::record_trade(program, vault, &v, true)?;
     p.write(position)
 }

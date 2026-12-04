@@ -389,16 +389,18 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
                 raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
             if not pool and any(spec["market"] == s.symbol for spec in prop_pools.values()):
                 raise HTTPException(409, "Select a maker inventory series")
+            atomic_rfq = rfq_maker and pool and os.getenv("AEVRA_ATOMIC_RFQ") == "1"
             if rfq_maker and pool:
                 ask, size, expiry = covered.rfq_terms(pool, s)
-                revision += 1
                 if leg.max_unit_premium is None or ask > leg.max_unit_premium:
                     raise HTTPException(409, "Premium changed. Review the updated ask.")
                 if leg.quantity > size:
                     raise HTTPException(409, "Fresh mark or maker inventory unavailable for this size.")
                 if rfq_maker not in signers:
                     signers.append(rfq_maker)
-                opens.append(c.quote(key, rfq_maker.pubkey(), ask, leg.quantity, expiry))
+                if not atomic_rfq:
+                    revision += 1
+                    opens.append(c.quote(key, rfq_maker.pubkey(), ask, leg.quantity, expiry))
             elif (
                 leg.max_unit_premium is not None
                 or leg.revision != s.revision
@@ -412,7 +414,13 @@ def prepare_trades(wallet, legs, *, rfq_maker=None):
                 [
                     allocate(m.rpc, buyer, pk, POSITION_SPACE, PROGRAM),
                     ensure_ata(buyer, c.custody(pk)[0], c.mint),
-                    c.open(key, pk, buyer, revision, leg.quantity),
+                    (
+                        c.open_rfq(
+                            key, pk, buyer, rfq_maker.pubkey(), ask, leg.quantity, now, min(now + 30, expiry)
+                        )
+                        if atomic_rfq
+                        else c.open(key, pk, buyer, revision, leg.quantity)
+                    ),
                 ]
             )
             if c.mint == WRAPPED_SOL_MINT:

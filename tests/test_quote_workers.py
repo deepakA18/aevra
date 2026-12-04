@@ -76,7 +76,9 @@ async def test_market_wake_and_idle(workers_db, monkeypatch):
         )
     await work()
     assert len(ticks) == 1
-    assert await covered_workers.calibrated_exponent("BTC") == covered_workers.pricing_exponent(0.75)
+    assert await covered_workers.calibrated_exponent("BTC") == covered_workers.pricing_exponent(
+        0.75
+    )
 
 
 @pytest.mark.asyncio
@@ -117,3 +119,47 @@ async def test_refill_replays_after_lost_reply_and_debounces_airdrop(workers_db,
     # A delayed airdrop must not race a newly available treasury transfer.
     await fee_refill.refill_once(rpc, object(), fee_refill.WORKER)
     assert packets == [fee_refill.SOL]
+
+
+@pytest.mark.asyncio
+async def test_publishers_survive_sibling_startup_and_feed_errors(monkeypatch):
+    from solders.keypair import Keypair
+
+    specs = {symbol: {"market": symbol} for symbol in ["SOL", "BTC", "ETH", "GOLD", "NVDA"]}
+    desk = SimpleNamespace(config={"prop_pools": specs, "covered": {"call": {}}})
+    payer = Keypair()
+    monkeypatch.setenv("AEVRA_FEE_PAYER_ADDRESS", str(payer.pubkey()))
+    monkeypatch.setattr(covered_workers, "Market", lambda: desk)
+    missing = set()
+    published = set()
+
+    def key(role, path):
+        if role in ("PUBLISHER_NVDA", "PUBLISHER"):
+            missing.add(role)
+            raise ValueError("fixture missing signer")
+        return payer if role == "PAYER" else Keypair()
+
+    def publish(m, symbol, sides, payer, signer, exponent, legacy=False):
+        if symbol == "GOLD":
+            raise RuntimeError("fixture Phoenix 429")
+        published.add(symbol)
+
+    async def calibration(symbol):
+        return 2.0
+
+    monkeypatch.setattr(covered_workers, "worker_key", key)
+    monkeypatch.setattr(covered_workers, "publish_marks", publish)
+    monkeypatch.setattr(covered_workers, "calibrate", calibration)
+    monkeypatch.setattr(covered_workers, "calibrated_exponent", calibration)
+    running = asyncio.create_task(covered_workers.start("mark-publisher"))
+    try:
+        async with asyncio.timeout(3):
+            while len(published) != 3 or len(missing) != 2:
+                if running.done():
+                    await running
+                await asyncio.sleep(0.01)
+        assert published == {"BTC", "SOL", "ETH"}
+        assert not running.done()
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)

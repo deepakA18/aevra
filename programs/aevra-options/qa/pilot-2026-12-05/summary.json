@@ -1,0 +1,123 @@
+{
+  "mode": "LiteSVM",
+  "seed": 20261205,
+  "markets": [
+    "BTC",
+    "SOL",
+    "ETH",
+    "GOLD",
+    "NVDA"
+  ],
+  "signing_threads": 12,
+  "sbf_sha256": "b8f03f154a3862f4f2e6fdc8a54acc0ac5f06fa225f2ab63c2104d66a0a88f26",
+  "status": "passed",
+  "devnet": {
+    "program": "G4H1ekzParx1SZHQdrnb6CangJzpeLQ2BoZvYJjgrTfx",
+    "slot": 529494037,
+    "fee_payer_lamports": 5000000000,
+    "pools": {
+      "BTC:call": {
+        "live": 0,
+        "free": 200141999,
+        "locked": 0,
+        "treasury": 200141999,
+        "decimals": 8,
+        "sample_mark_age_s": 4509
+      },
+      "BTC:put": {
+        "live": 0,
+        "free": 999980655146,
+        "locked": 0,
+        "treasury": 999980655146,
+        "decimals": 6,
+        "sample_mark_age_s": 4509
+      },
+      "SOL:call": {
+        "live": 0,
+        "free": 9999512263,
+        "locked": 0,
+        "treasury": 9999512263,
+        "decimals": 9,
+        "sample_mark_age_s": 4525
+      },
+      "SOL:put": {
+        "live": 0,
+        "free": 50000113500,
+        "locked": 0,
+        "treasury": 50000113500,
+        "decimals": 6,
+        "sample_mark_age_s": 4525
+      },
+      "ETH:call": {
+        "live": 0,
+        "free": 1000000000,
+        "locked": 0,
+        "treasury": 1000000000,
+        "decimals": 8,
+        "sample_mark_age_s": 4500
+      },
+      "ETH:put": {
+        "live": 0,
+        "free": 50000000000,
+        "locked": 0,
+        "treasury": 50000000000,
+        "decimals": 6,
+        "sample_mark_age_s": 4500
+      },
+      "GOLD:call": {
+        "live": 0,
+        "free": 10000000,
+        "locked": 0,
+        "treasury": 10000000,
+        "decimals": 6,
+        "sample_mark_age_s": 4515
+      },
+      "GOLD:put": {
+        "live": 0,
+        "free": 50000000000,
+        "locked": 0,
+        "treasury": 50000000000,
+        "decimals": 6,
+        "sample_mark_age_s": 4515
+      },
+      "NVDA:call": {
+        "live": 0,
+        "free": 10000000,
+        "locked": 0,
+        "treasury": 10000000,
+        "decimals": 6,
+        "sample_mark_age_s": 4498
+      },
+      "NVDA:put": {
+        "live": 0,
+        "free": 50000000000,
+        "locked": 0,
+        "treasury": 50000000000,
+        "decimals": 6,
+        "sample_mark_age_s": 4498
+      }
+    },
+    "clock_unix": 1796413768,
+    "faucet_grants_per_day": {
+      "USDA": 100,
+      "tBTC": 100,
+      "mETH": 100,
+      "mGOLD": 100,
+      "mNVDA": 100
+    },
+    "read_duration_ms": 493
+  },
+  "final_slots": {
+    "BTC:call": 0,
+    "BTC:put": 0,
+    "SOL:call": 0,
+    "SOL:put": 0,
+    "ETH:call": 0,
+    "ETH:put": 0,
+    "GOLD:call": 0,
+    "GOLD:put": 0,
+    "NVDA:call": 0,
+    "NVDA:put": 0
+  },
+  "transactions": 16088
+}

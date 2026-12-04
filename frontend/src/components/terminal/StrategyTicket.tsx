@@ -54,6 +54,8 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
       else if (!account) detail = "Checking wallet positions…";
       else if (!position) detail = "No matching position to close.";
       else detail = "Waiting for a current settlement price.";
+    } else if (row?.pool_live === 8) {
+      detail = "Pool at pilot capacity (8/8 slots)";
     } else if (!row || !valid(row) || needsQuote(row, now)) {
       detail = row?.rfq ? "Settlement mark is stale." : "Waiting for a live ask.";
     }

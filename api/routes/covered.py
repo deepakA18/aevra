@@ -7,9 +7,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from solders.message import Message
 from solders.transaction import Transaction
+from solders.transaction_status import InstructionErrorCustom, TransactionErrorInstructionError
 from spl.token.instructions import get_associated_token_address as ata
 
 from engine.covered_maker import inventory_quote
+from exchange.capped_market import PROGRAM
 from exchange.covered_market import listings, pool_client, read_pool
 from exchange.covered_options import MEMBER_SPACE, PropClient
 
@@ -99,12 +101,20 @@ def pack(rpc, payer, ixs, *, signers=(), simulate=False):
     if simulate:
         sim = rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value
         if sim.err:
-            detail = str(sim.err)
-            if "6004" in detail:
-                raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
-            if "6005" in detail:
-                raise HTTPException(409, "Pool utilization limit reached")
-            raise HTTPException(409, "Simulation failed. Check your balance and current quote.")
+            detail = "Simulation failed. Check your balance and current quote."
+            if (
+                isinstance(sim.err, TransactionErrorInstructionError)
+                and isinstance(sim.err.err, InstructionErrorCustom)
+                and sim.err.index < len(ixs)
+                and ixs[sim.err.index].program_id == PROGRAM
+            ):
+                detail = {
+                    6000: "Settlement mark is stale. Retry after the next publisher update.",
+                    6001: "Quote expired. Review the current ask.",
+                    6004: "Pool at pilot capacity (8/8 slots)",
+                    6005: "Pool utilization limit reached",
+                }.get(sim.err.err.code, detail)
+            raise HTTPException(409, detail)
     return dict(
         transaction=base64.b64encode(bytes(tx)).decode(),
         last_valid_height=block.last_valid_block_height,

@@ -273,6 +273,13 @@ class PropClient(CoveredClient):
     def series_code(self):
         return 32 + self.precision if self.inverse else ASSETS.index(self.symbol)
 
+    def open_rfq(self, series, position, buyer, maker, ask, quantity, issued_at, expiry):
+        accounts = self.trade_accounts(series, position, buyer, opening=True)
+        accounts[1] = _account(series)
+        return self.ix(
+            16, [*accounts, _account(maker, signer=True)], ask, quantity, issued_at, expiry
+        )
+
     def initialize_inventory(self, maker, payer):
         return self.ix(
             14,
