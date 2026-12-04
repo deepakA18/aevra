@@ -34,7 +34,7 @@ from engine.covered_maker import covered_ask, mark_for
 from exchange import usda_faucet as faucet
 from exchange.capped_market import PROGRAM, Market, owned
 from exchange.capped_options import ASSETS, POSITION_SPACE, CappedOptions
-from exchange.covered_market import covered_side, listings, pool_client, read_pool
+from exchange.covered_market import covered_side, listings, pool_client, read_pool, read_pools
 from exchange.covered_options import SOL
 
 router = APIRouter(prefix="/devnet")
@@ -85,8 +85,7 @@ def markets():
                 "daily_funding": max(0, s.mark - s.intrinsic()) if not s.touched else 0,
             }
         )
-    for side in listings(m):
-        pool = read_pool(m, side)
+    for pool in read_pools(m, listings(m)):
         result.extend(covered.market_row(pool, s) for s in pool.series.values())
     return {
         "mint": str(m.client.mint),
@@ -233,11 +232,32 @@ def chain_model(spot, strike, cap, sigma, pool_side, unit=SOL):
 def portfolio(wallet: str):
     buyer = public_key(wallet)
     m = market()
-    now, _, _, rows = view_rows(m)
-    series = {s.address: s for s in rows}
+    pools = listings(m)
+    legacy = set(map(str, m.addresses))
+    known_series = legacy.union(*(spec["series"] for spec in pools.values()))
+    held = m.positions(buyer, series_keys=known_series)
+    held_series = {p.series for p in held}
     positions = []
-    b, t = m.rpc.get_multiple_accounts([buyer, ata(buyer, m.client.mint)]).value
-    for p in m.positions(buyer):
+    mints = {"USDA": m.client.mint}
+    if pools:
+        mints["SOL"] = WRAPPED_SOL_MINT
+    for side in pools:
+        client = pool_client(m, side)
+        if client.inverse:
+            mints[client.token_label] = client.mint
+    wallet_account, *tokens = m.rpc.get_multiple_accounts(
+        [buyer, *(ata(buyer, mint) for mint in mints.values())]
+    ).value
+    balances = {
+        symbol: covered.wallet_token_amount(account, buyer, mint)
+        for (symbol, mint), account in zip(mints.items(), tokens, strict=True)
+    }
+    if held_series & legacy:
+        now, _, _, rows = view_rows(m)
+        series = {s.address: s for s in rows}
+    for p in held:
+        if p.series not in legacy:
+            continue
         s = series[p.series]
         net, fee = s.proceeds(p.quantity, p.entry_index, now)
         positions.append(
@@ -251,12 +271,13 @@ def portfolio(wallet: str):
                 "closeable": s.touched or 0 <= now - s.observed <= 60,
             }
         )
-    balances = {}
-    for side in listings(m):
-        pool = read_pool(m, side)
-        if pool.client.inverse and pool.client.mint != WRAPPED_SOL_MINT:
-            balances[pool.client.token_label] = covered.token_balance(m, buyer, pool.client.mint)
-        for p in m.positions(buyer, series_keys=pool.series):
+    active_pools = [
+        side for side, spec in pools.items() if not held_series.isdisjoint(spec["series"])
+    ]
+    for pool in read_pools(m, active_pools):
+        for p in held:
+            if p.series not in pool.series:
+                continue
             s = pool.series[p.series]
             net, fee = s.proceeds(p.quantity, p.entry_index, pool.now)
             positions.append(
@@ -275,10 +296,10 @@ def portfolio(wallet: str):
             )
     return {
         "wallet": wallet,
-        "lamports": b.lamports if b else 0,
-        "token_balances": balances,
-        "wrapped_sol": covered.token_balance(m, buyer, WRAPPED_SOL_MINT) if listings(m) else 0,
-        "cash": int.from_bytes(t.data[64:72], "little") if t else 0,
+        "lamports": wallet_account.lamports if wallet_account else 0,
+        "token_balances": {k: v for k, v in balances.items() if k not in ("SOL", "USDA")},
+        "wrapped_sol": balances.get("SOL", 0),
+        "cash": balances["USDA"],
         "positions": positions,
     }
 

@@ -1,0 +1,9 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "python -m engine.covered_workers covered-maker"
+numReplicas = 1
+sleepApplication = false
+restartPolicyType = "ALWAYS"

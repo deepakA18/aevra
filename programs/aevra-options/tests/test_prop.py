@@ -30,7 +30,7 @@ from exchange.covered_options import CoveredSeries, Inventory, PropClient
     "symbol,call,decimals",
     [("SOL", True, 9), ("BTC", True, 8), ("BTC", False, 6), ("SOL", False, 6)],
 )
-def test_full_inventory_cycle(symbol, call, decimals):
+def test_full_inventory_cycle(symbol, call, decimals, monkeypatch):
     m = Market()
     payer, maker, buyer, feed = [k.pubkey() for k in (m.payer, m.maker, m.buyer, m.publisher)]
     mint = m.c.mint
@@ -161,3 +161,52 @@ def test_full_inventory_cycle(symbol, call, decimals):
         assert state().free == previous.free + reserve - net
     assert state().live == state().locked == 0
     assert state().free == m.tokens(c.custody(c.vault)[1])
+
+    # Exercise both independent services against the deployed instruction layouts.
+    from types import SimpleNamespace
+
+    from engine import covered_workers
+    from exchange.covered_market import PoolView
+
+    clock = 1200
+
+    def views(*_):
+        series = CoveredSeries.read(c, key, m.vm.get_account(key).data)
+        return [PoolView(c, state(), clock, {series.address: series})]
+
+    monkeypatch.setattr(covered_workers, "read_pools", views)
+    monkeypatch.setattr(covered_workers, "phoenix", lambda symbol, mark: (strike, clock))
+
+    def submit(rpc, fee_payer, authority, instructions):
+        if instructions:
+            m.send(instructions, authority)
+
+    monkeypatch.setattr(covered_workers, "send_batches", submit)
+    desk = SimpleNamespace(rpc=None)
+    m.time(clock)
+    assert not covered_workers.post_quotes(desk, [], m.payer, m.maker)
+    covered_workers.publish_marks(
+        desk, symbol, [], m.payer, m.publisher, covered_workers.pricing_exponent(0.8)
+    )
+    assert covered_workers.post_quotes(desk, [], m.payer, m.maker)
+    quote = views()[0].series[str(key)]
+    position = Keypair()
+    m.send(
+        [
+            *c.fund_wallet(buyer, quote.ask, m.tokens(ata(buyer, mint))),
+            m.allocate(position, POSITION_SPACE),
+            ensure_ata(payer, c.custody(position.pubkey())[0], mint),
+            c.open(key, position.pubkey(), buyer, quote.revision, 1),
+        ],
+        position,
+        m.buyer,
+    )
+    clock += 65
+    m.time(clock)
+    covered_workers.publish_marks(
+        desk, symbol, [], m.payer, m.publisher, covered_workers.pricing_exponent(0.8)
+    )
+    settlement = views()[0].series[str(key)]
+    assert settlement.expiry < clock and settlement.revision == quote.revision
+    m.send([c.close(key, position.pubkey(), buyer, 0)], m.buyer)
+    assert state().locked == 0 and state().free == m.tokens(c.custody(c.vault)[1])

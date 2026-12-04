@@ -35,6 +35,7 @@ import {
   explorer,
   valid,
 } from "./terminal/model";
+import { needsQuote, useQuoteRefresh } from "./terminal/useQuoteRefresh";
 import { OrderPanel } from "./terminal/OrderPanel";
 import { StrategyTicket, type DraftLeg, type StrategyOrder } from "./terminal/StrategyTicket";
 import { OptionChainPanel } from "./terminal/OptionChainPanel";
@@ -150,9 +151,17 @@ function Desk({
   const storage = "aevra:devnet:pending:" + owner;
   const [pending, setPending] = useState(false);
   const [strategy, setStrategy] = useState<DraftLeg[] | null>(null);
+  const marketRequest = useRef<Promise<void> | null>(null);
+  const reloadChain = useCallback(() => {
+    if (!marketRequest.current) {
+      marketRequest.current = fetchJSON<Chain>(api + "/markets").then(setChain)
+        .finally(() => { marketRequest.current = null; });
+    }
+    return marketRequest.current;
+  }, []);
   const refresh = useCallback(async () => {
     const results = await Promise.allSettled([
-      fetchJSON<Chain>(api + "/markets").then(setChain),
+      reloadChain(),
       owner &&
         fetchJSON<Account>(api + "/portfolio/" + owner).then((a) => {
           if (owner === ownerRef.current) setAccount(a);
@@ -169,7 +178,7 @@ function Desk({
         ? missing.join(" / ") + " data unavailable. Retrying automatically."
         : "",
     );
-  }, [owner]);
+  }, [owner, reloadChain]);
   const history = useCallback(async () => {
     if (!owner) return;
     try {
@@ -277,6 +286,11 @@ function Desk({
   const currentAccount = account?.wallet === owner ? account : null;
   const tradingBalance = currentAccount ? fmt(currentAccount.cash) + " USDA" : "—";
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const watched = screen !== "Trade" ? [] : [
+    ...(strikesVisible ? rows : row ? [row] : []),
+    ...(chain?.series.filter(s => strategy?.some(leg => !leg.position && leg.series === s.address)) ?? []),
+  ];
+  const quoteStatus = useQuoteRefresh(watched, now, reloadChain);
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
@@ -374,6 +388,13 @@ function Desk({
             return;
           }
           if (action === "resume") return;
+          const checkTime = Math.floor(Date.now() / 1000);
+          const opening = action === "buy" && row ? [row] : action === "strategy"
+            ? chain?.series.filter(s => legs?.some(leg => !leg.position && leg.series === s.address)) ?? []
+            : [];
+          if (opening.some(s => needsQuote(s, checkTime))) {
+            throw Error("Refreshing live market quote. Review the updated order.");
+          }
           if (action === "buy" && (!row || !valid(row)))
             throw Error("Quote expired. Review a fresh quote.");
           let path = "/prepare";
@@ -440,13 +461,14 @@ function Desk({
     });
   }
   const ticket = strategy ? (
-    <StrategyTicket legs={strategy} rows={chain?.series ?? []} account={currentAccount} owner={owner}
+    <StrategyTicket quoteStatus={quoteStatus} legs={strategy} rows={chain?.series ?? []} account={currentAccount} owner={owner}
       blocked={busy || pending} wallet={showWallet}
       update={leg => setStrategy(draft => draft?.map(l => l.series === leg.series ? leg : l) ?? null)}
       remove={series => setStrategy(draft => draft?.filter(l => l.series !== series) ?? null)}
       submit={legs => { setModal(null); void transact("strategy", undefined, undefined, legs); }} />
   ) : row && (
     <OrderPanel
+      quoteStatus={needsQuote(row, now) ? quoteStatus : ""}
       row={row}
       rows={rows}
       strikeText={selection.address === row.address ? selection.strikeText : undefined}

@@ -17,6 +17,10 @@ router = APIRouter()
 
 def token_balance(market, owner, mint):
     account = market.rpc.get_account_info(ata(owner, mint)).value
+    return wallet_token_amount(account, owner, mint)
+
+
+def wallet_token_amount(account, owner, mint):
     if account is None:
         return 0
     from spl.token.constants import TOKEN_PROGRAM_ID

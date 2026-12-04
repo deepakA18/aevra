@@ -28,7 +28,7 @@ from engine.capped_maker import (
     send,
     worker_key,
 )
-from engine.capped_pricing import bounded_mark
+from engine.capped_pricing import bounded_mark_at_exponent, pricing_exponent
 from exchange.capped_market import PROGRAM, Market, manifest_path, owned
 from exchange.capped_options import SERIES_SPACE
 from exchange.covered_market import listings, read_pool
@@ -45,7 +45,11 @@ from exchange.covered_options import (
 
 
 def mark_for(side, spot, strike, vol, unit=SOL):
-    put, _ = bounded_mark(spot, strike, 0, vol)
+    return settlement_mark(side, spot, strike, pricing_exponent(vol), unit)
+
+
+def settlement_mark(side, spot, strike, beta, unit):
+    put, _ = bounded_mark_at_exponent(spot, strike, 0, beta)
     if side == "put":
         return put
     # Zero-rate USD call/put parity, converted to native units at this fixing.

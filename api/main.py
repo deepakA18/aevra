@@ -704,7 +704,8 @@ def create_app(*, phoenix_only: bool = False) -> FastAPI:
     app.include_router(phoenix.router, prefix="/api")
     app.include_router(paper.router, prefix="/api")
     if phoenix_only:
-        from api.routes import capped
+        from api.routes import capped, quote_refresh
+        app.include_router(quote_refresh.router, prefix="/api")
         app.include_router(capped.router, prefix="/api")
 
         @app.get("/health")

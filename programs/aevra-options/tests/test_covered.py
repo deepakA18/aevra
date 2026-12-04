@@ -291,10 +291,26 @@ def test_wallet_prepared_pool_deposit_open_and_close(monkeypatch):
     pos = Pubkey.from_string(opened["position"])
     assert m.tokens(c.custody(pos)[1]) == SOL
     assert read_pool(desk, "call").state.live == 1
+    desk.addresses = []
+    scans = []
+
+    def wallet_positions(owner, *, series_keys):
+        assert owner == buyer and str(series.pubkey()) in series_keys
+        scans.append(owner)
+        account = m.vm.get_account(pos)
+        return [capped.Position.decode(pos, account.data)] if account else []
+
+    desk.positions = wallet_positions
+    account = capped.portfolio(str(buyer))
+    assert account["cash"] == m.tokens(m.wallet(m.buyer))
+    assert [p["address"] for p in account["positions"]] == [str(pos)]
+    assert account["positions"][0]["settlement_token"] == "SOL"
+    assert scans == [buyer]
     execute(
         capped.prepare(ticket.model_copy(update={"position": str(pos), "minimum_net": SOL // 20}))
     )
     assert m.vm.get_account(pos) is None
+    assert capped.portfolio(str(buyer))["positions"] == []
     execute(covered.prepare_lp(deposit.model_copy(update={"action": "request"})))
     execute(covered.prepare_lp(deposit.model_copy(update={"action": "redeem"})))
     assert read_pool(desk, "call").state.shares == 0

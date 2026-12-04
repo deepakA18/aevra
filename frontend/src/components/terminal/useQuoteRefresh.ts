@@ -1,0 +1,55 @@
+import { useEffect, useRef, useState } from "react";
+import { fetchJSON } from "../../lib/api";
+import { type Row, valid } from "./model";
+
+export function needsQuote(row: Row, now: number) {
+  return row.prop && !row.touched && row.pool_live !== 8 &&
+    (!row.revision || !valid(row, now) || Math.min(row.expiry, row.observed + 60) - now < 15);
+}
+
+export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Promise<void>) {
+  const markets = [...new Set(rows.filter(row => needsQuote(row, now)).map(row => row.symbol))].sort().join(",");
+  const lastRequest = useRef(new Map<string, number>());
+  const [failed, setFailed] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    setSlow(false);
+    if (!markets) return;
+    let active = true;
+    let pending = false;
+    const controller = new AbortController();
+    async function wake() {
+      if (pending || document.visibilityState !== "visible") return;
+      const time = Date.now();
+      const due = markets.split(",").filter(s => time - (lastRequest.current.get(s) ?? 0) >= 5000);
+      if (!due.length) return;
+      pending = true;
+      const results = await Promise.allSettled(due.map(s => {
+        lastRequest.current.set(s, time);
+        return fetchJSON("/api/quote/refresh?market=" + encodeURIComponent(s), {
+          method: "POST", signal: controller.signal,
+        });
+      }));
+      pending = false;
+      if (active) setFailed(results.some(r => r.status === "rejected"));
+    }
+    void wake();
+    const timer = window.setInterval(wake, 5000);
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible") void reloadChain().catch(() => {});
+    }, 2000);
+    const timeout = window.setTimeout(() => setSlow(true), 30000);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      active = false;
+      controller.abort();
+      clearInterval(timer);
+      clearInterval(poll);
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [markets, reloadChain]);
+  return markets ? (failed ? "Quote refresh unavailable. Retrying…" :
+    slow ? "Waiting for the maker to publish a live quote…" : "Refreshing live market quote…") : "";
+}

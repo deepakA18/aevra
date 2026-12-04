@@ -81,14 +81,36 @@ def pool_client(market, side):
 
 
 def read_pool(market, side):
-    c = pool_client(market, side)
-    keys = [Pubkey.from_string(key) for key in listings(market)[side]["series"]]
-    accounts = market.rpc.get_multiple_accounts([c.vault, CLOCK, *keys]).value
-    state = (Inventory if isinstance(c, PropClient) else PoolState).decode(c, owned(accounts[0]))
-    rows = [CoveredSeries.read(c, key, owned(a)) for key, a in zip(keys, accounts[2:], strict=True)]
-    return PoolView(
-        c, state, Clock.from_bytes(accounts[1].data).unix_timestamp, {s.address: s for s in rows}
-    )
+    return next(read_pools(market, [side]))
+
+
+def read_pools(market, sides):
+    """Read each pool and its strikes at the same slot, grouping small pools per RPC."""
+    batch = []
+    keys = [CLOCK]
+
+    def fetch():
+        accounts = market.rpc.get_multiple_accounts(keys).value
+        now = Clock.from_bytes(accounts[0].data).unix_timestamp
+        for client, start, strikes in batch:
+            state_type = Inventory if isinstance(client, PropClient) else PoolState
+            state = state_type.decode(client, owned(accounts[start]))
+            rows = [
+                CoveredSeries.read(client, key, owned(accounts[index]))
+                for index, key in enumerate(strikes, start + 1)
+            ]
+            yield PoolView(client, state, now, {s.address: s for s in rows})
+
+    for side in sides:
+        client = pool_client(market, side)
+        strikes = [Pubkey.from_string(key) for key in listings(market)[side]["series"]]
+        if batch and len(keys) + 1 + len(strikes) > 100:
+            yield from fetch()
+            keys, batch = [CLOCK], []
+        batch.append((client, len(keys), strikes))
+        keys.extend([client.vault, *strikes])
+    if batch:
+        yield from fetch()
 
 
 def covered_side(market, series):

@@ -124,13 +124,22 @@ def _bounded_time_value(spot, strike, cap, sigma):
     Match value and slope at K and enforce V(U)=U-K at the call ceiling.
     Return the unrounded premium above intrinsic and delta per underlying unit.
     """
-    if spot < 0 or strike <= 0 or (cap and cap <= strike) or not math.isfinite(sigma) or sigma <= 0:
+    return _time_value_at_exponent(spot, strike, cap, pricing_exponent(sigma))
+
+
+def pricing_exponent(sigma):
+    if not math.isfinite(sigma) or sigma <= 0:
+        raise ValueError("Invalid volatility")
+    return (1 + math.sqrt(1 + 8 * 365 / sigma**2)) / 2
+
+
+def _time_value_at_exponent(spot, strike, cap, beta):
+    if spot < 0 or strike <= 0 or (cap and cap <= strike) or not math.isfinite(beta) or beta <= 1:
         raise ValueError("Invalid option terms")
     if not spot:
         return (0, 0.0) if cap else (0, -1.0)
     if cap and spot >= cap:
         return 0, 0.0
-    beta = (1 + math.sqrt(1 + 8 * 365 / sigma**2)) / 2
     alpha = 1 - beta
     exponent = beta if spot < strike else alpha
     time_value = strike / (beta - alpha) * (spot / strike) ** exponent
@@ -144,7 +153,11 @@ def _bounded_time_value(spot, strike, cap, sigma):
 
 
 def bounded_mark(spot, strike, cap, sigma):
-    time_value, delta = _bounded_time_value(spot, strike, cap, sigma)
+    return bounded_mark_at_exponent(spot, strike, cap, pricing_exponent(sigma))
+
+
+def bounded_mark_at_exponent(spot, strike, cap, beta):
+    time_value, delta = _time_value_at_exponent(spot, strike, cap, beta)
     intrinsic = max(0, spot - strike if cap else strike - spot)
     maximum = cap - strike if cap else strike
     return min(maximum, max(intrinsic, round(intrinsic + time_value))), delta

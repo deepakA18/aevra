@@ -7,6 +7,7 @@ import { Modal } from "./Modal";
 import { availableBalance, currency, fmt, title, valid, orderSettlement, isCall, type Row, type Account } from "./model";
 
 type Props = {
+  quoteStatus: string;
   row: Row;
   rows: Row[];
   strikeText?: string;
@@ -30,6 +31,7 @@ function strikeInMicros(text: string) {
 }
 
 export function OrderPanel({
+  quoteStatus,
   row,
   rows,
   strikeText,
@@ -54,7 +56,7 @@ export function OrderPanel({
   const strikeHint = useId();
   const [editingStrike, setEditingStrike] = useState(false);
   const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
-  const fresh = listed && valid(row);
+  const fresh = listed && valid(row) && !quoteStatus;
   const wholeSize = Number.isSafeInteger(qty) && qty > 0;
   const sizeOK = wholeSize && qty <= row.capacity;
   const ask = row.native_ask ?? row.ask;
@@ -163,7 +165,7 @@ export function OrderPanel({
       </div>
       {listed && <FundingPanel row={row} quantity={wholeSize ? qty : 0} />}
       {!listed ? null : row.pool_live === 8 ? <p className="note">Pool at pilot capacity (8/8 slots)</p> : !fresh ? (
-        <p className="note">{row.touched ? "Payout boundary reached." : "Waiting for a fresh maker quote."}</p>
+        <p className="note">{row.touched ? "Payout boundary reached." : quoteStatus || "Waiting for a fresh maker quote."}</p>
       ) : !capacity ? (
         <p className="note">Maker size is currently unavailable.</p>
       ) : !sizeOK ? (
