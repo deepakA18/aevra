@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/ui/spinner";
 import { deskPath } from "../../lib/deskRoutes";
 import { Button } from "@/components/ui/button";
 import { useId, useState } from "react";
@@ -165,7 +166,7 @@ export function OrderPanel({
       </div>
       {listed && <FundingPanel row={row} quantity={wholeSize ? qty : 0} />}
       {!listed ? null : row.pool_live === 8 ? <p className="note">Pool at pilot capacity (8/8 slots)</p> : !fresh ? (
-        <p className="note">{row.touched ? "Payout boundary reached." : quoteStatus || "Waiting for a fresh maker quote."}</p>
+        <p className="note">{row.touched ? "Payout boundary reached." : quoteStatus.startsWith("Refreshing") ? <LoadingStatus>{quoteStatus}</LoadingStatus> : quoteStatus || (row.rfq ? "Settlement mark is stale." : "Waiting for a fresh maker quote.")}</p>
       ) : !capacity ? (
         <p className="note">Maker size is currently unavailable.</p>
       ) : !sizeOK ? (

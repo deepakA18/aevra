@@ -3,7 +3,7 @@ import { fetchJSON } from "../../lib/api";
 import { type Row, valid } from "./model";
 
 export function needsQuote(row: Row, now: number) {
-  return row.prop && !row.touched && row.pool_live !== 8 &&
+  return !row.rfq && row.prop && !row.touched && row.pool_live !== 8 &&
     (!row.revision || !valid(row, now) || Math.min(row.expiry, row.observed + 60) - now < 15);
 }
 

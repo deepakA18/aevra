@@ -3,7 +3,7 @@ builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
 
 [deploy]
-startCommand = "python -m engine.covered_workers covered-maker"
+startCommand = "uvicorn engine.rfq_service:app --host :: --port 8092"
 numReplicas = 1
 sleepApplication = false
 restartPolicyType = "ALWAYS"

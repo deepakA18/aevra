@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { LoadingStatus } from './components/ui/spinner';
 import { Toaster } from 'sonner';
 import { PrivyProviderWrapper } from './lib/privy';
 import { ThemeSync, useThemeStore } from './ThemeContext';
@@ -55,9 +56,10 @@ function TradingDesk() {
   }, [mode]);
   return (
     <PrivyProviderWrapper>
-      <React.Suspense fallback={<main className="desk-loading">Loading Aevra…</main>}>
+      <React.Suspense fallback={<main className="desk-loading"><LoadingStatus>Loading Aevra…</LoadingStatus></main>}>
         <DevnetDesk />
       </React.Suspense>
+      <Toaster theme={mode} position="top-right" closeButton duration={6000} />
     </PrivyProviderWrapper>
   );
 }

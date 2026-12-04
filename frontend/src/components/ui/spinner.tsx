@@ -15,3 +15,10 @@ export function Spinner({
     />
   );
 }
+
+export function LoadingStatus({ children }: { children: React.ReactNode }) {
+  return <span className="inline-flex items-center gap-2 align-middle" role="status">
+    <Spinner size={16} aria-hidden="true" className="shrink-0 motion-reduce:animate-none" />
+    {children}
+  </span>;
+}

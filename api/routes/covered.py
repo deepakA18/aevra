@@ -9,6 +9,7 @@ from solders.message import Message
 from solders.transaction import Transaction
 from spl.token.instructions import get_associated_token_address as ata
 
+from engine.covered_maker import inventory_quote
 from exchange.covered_market import listings, pool_client, read_pool
 from exchange.covered_options import MEMBER_SPACE, PropClient
 
@@ -34,12 +35,22 @@ def wallet_token_amount(account, owner, mint):
     return int.from_bytes(account.data[64:72], "little")
 
 
-def market_row(view, s):
+def rfq_terms(view, series):
+    ask, size = inventory_quote(series, view.state)
+    expiry = series.observed + 60
+    if not (0 < series.observed <= view.now < expiry - 10):
+        size = 0
+    return ask, size, expiry
+
+
+def market_row(view, s, *, rfq=False):
     inverse = view.client.inverse
 
     def dollars(value):
         return value * s.spot // 10**view.client.decimals if inverse else value
 
+    use_rfq = rfq and isinstance(view.client, PropClient)
+    ask, capacity, expiry = rfq_terms(view, s) if use_rfq else (s.ask, view.capacity(s), s.expiry)
     funding = max(0, s.mark - s.intrinsic())
     return dict(
         address=s.address,
@@ -54,18 +65,19 @@ def market_row(view, s):
         inverse=inverse,
         spot=s.spot,
         mark=dollars(s.mark),
-        ask=dollars(s.ask),
-        native_ask=s.ask,
+        ask=dollars(ask),
+        rfq=use_rfq,
+        native_ask=ask,
         native_mark=s.mark,
         native_funding=funding,
         native_close=s.gross_close_price,
         gross_close_price=dollars(s.gross_close_price),
         daily_funding=dollars(funding),
-        revision=s.revision,
+        revision=s.revision + int(use_rfq),
         observed=s.observed,
-        expiry=s.expiry,
+        expiry=expiry,
         touched=False,
-        capacity=view.capacity(s),
+        capacity=capacity,
     )
 
 

@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/ui/spinner";
 import { useState } from "react";
 import { BriefcaseBusiness } from "lucide-react";
 import { Modal } from "./Modal";
@@ -20,7 +21,7 @@ export function History({
   error,
   owner,
 }: {
-  fills: Fill[];
+  fills: Fill[] | null;
   chain: Chain | null;
   error: string;
   owner?: string;
@@ -33,7 +34,9 @@ export function History({
       </div>
       {error ? (
         <p className="note">{error}</p>
-      ) : !fills.length ? (
+      ) : owner && !fills ? (
+        <p className="empty"><LoadingStatus>Loading activity…</LoadingStatus></p>
+      ) : !fills?.length ? (
         <p className="empty">
           {owner
             ? "No finalized trades yet."
@@ -76,6 +79,7 @@ export function Portfolio({
   blocked,
   owner,
   compact = false,
+  unavailable,
 }: {
   account: Account | null;
   chain: Chain | null;
@@ -84,6 +88,7 @@ export function Portfolio({
   blocked: boolean;
   owner?: string;
   compact?: boolean;
+  unavailable: boolean;
 }) {
   const [detail, setDetail] = useState("");
   const pos = account?.positions.find((p) => p.address === detail),
@@ -176,12 +181,12 @@ export function Portfolio({
           </div>
         ) : (
           <div className="empty">
-            <BriefcaseBusiness size={20} />
+            {(!owner || account) && <BriefcaseBusiness size={20} />}
             <p>
               {owner
                 ? account
                   ? "No open positions."
-                  : "Loading wallet positions…"
+                  : unavailable ? "Wallet positions unavailable." : <LoadingStatus>Loading wallet positions…</LoadingStatus>
                 : "Connect your wallet to see your positions."}
             </p>
           </div>

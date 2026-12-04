@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+import { LoadingStatus } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -136,12 +138,11 @@ function Desk({
 }) {
   const [chain, setChain] = useState<Chain | null>(null),
     [account, setAccount] = useState<Account | null>(null);
-  const [fills, setFills] = useState<Fill[]>([]),
+  const [fills, setFills] = useState<Fill[] | null>(null),
     [historyError, setHistoryError] = useState("");
   const [selection, setSelection] = useState<{ address: string; strikeText?: string }>({ address: "" }),
     [quantity, setQty] = useState(1),
-    [msg, setMsg] = useState(""),
-    [last, setLast] = useState("");
+    [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false),
     busyRef = useRef(false);
   const owner = signer?.address;
@@ -150,7 +151,7 @@ function Desk({
   const [feedError, setFeedError] = useState("");
   const storage = "aevra:devnet:pending:" + owner;
   const [pending, setPending] = useState(false);
-  const [strategy, setStrategy] = useState<DraftLeg[] | null>(null);
+  const [strategy, setStrategy] = useState<DraftLeg[]>([]);
   const marketRequest = useRef<Promise<void> | null>(null);
   const reloadChain = useCallback(() => {
     if (!marketRequest.current) {
@@ -192,10 +193,9 @@ function Desk({
   }, [owner]);
   useEffect(() => {
     setAccount(null);
-    setStrategy(draft => draft?.filter(leg => !leg.position) ?? null);
-    setFills([]);
+    setStrategy(draft => draft.map(leg => leg.position ? { ...leg, position: undefined } : leg));
+    setFills(null);
     setMsg("");
-    setLast("");
     setHistoryError("");
     setPending(!!localStorage.getItem(storage));
   }, [storage]);
@@ -288,7 +288,7 @@ function Desk({
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const watched = screen !== "Trade" ? [] : [
     ...(strikesVisible ? rows : row ? [row] : []),
-    ...(chain?.series.filter(s => strategy?.some(leg => !leg.position && leg.series === s.address)) ?? []),
+    ...(chain?.series.filter(s => strategy.some(leg => leg.side === "buy" && leg.series === s.address)) ?? []),
   ];
   const quoteStatus = useQuoteRefresh(watched, now, reloadChain);
   useEffect(() => {
@@ -303,7 +303,7 @@ function Desk({
       setCopyMsg("Select the address to copy it.");
     }
   }
-  async function reconcile(p: Pending, firstSend = false) {
+  async function reconcile(p: Pending, submitted: () => void, firstSend = false) {
     const state = (
       await rpc.getSignatureStatuses([p.signature], {
         searchTransactionHistory: true,
@@ -343,7 +343,7 @@ function Desk({
           throw e;
         }
       }
-      setMsg("Submitted. Waiting for finality…");
+      submitted();
       for (let i = 0; i < 55; i++) {
         await new Promise((r) => setTimeout(r, 1200));
         const status = (
@@ -363,15 +363,31 @@ function Desk({
     }
     localStorage.removeItem(storage);
     setPending(false);
-    setMsg(p.claim ? "Faucet claim finalized." : "Finalized on devnet.");
-    if (p.strategy && owner === ownerRef.current) setStrategy(null);
-    await refresh();
-    await history();
+    if (p.strategy && owner === ownerRef.current) setStrategy([]);
   }
   async function transact(action: "buy" | "close" | "claim" | "resume" | "liquidity" | "strategy" | UsdaTransfer, position?: Pos, liquidity?: WithdrawalOrder, legs?: StrategyOrder[], claimAsset = "USDA") {
     if (!signer || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    let signature: Signature | undefined;
+    const id = toast.loading("Checking transaction…");
+    const feedback = () => ({
+      id,
+      description: signature ? <a className="underline" href={explorer(signature)} target="_blank" rel="noopener noreferrer">View transaction ↗</a> : undefined,
+    });
+    function progress(message: string) {
+      setMsg(message);
+      toast.loading(message, feedback());
+    }
+    async function confirm(p: Pending, firstSend = false) {
+      signature = p.signature;
+      progress(firstSend ? "Submitting transaction…" : "Checking transaction status…");
+      await reconcile(p, () => progress("Submitted. Waiting for finality…"), firstSend);
+      const message = p.claim ? "Faucet claim finalized." : "Transaction finalized on devnet.";
+      setMsg(message);
+      toast.success(message, feedback());
+      await Promise.all([refresh(), history()]);
+    }
     try {
       await navigator.locks.request(
         storage,
@@ -383,11 +399,15 @@ function Desk({
           const stored = localStorage.getItem(storage);
           if (stored) {
             const p = JSON.parse(stored) as Pending;
-            setLast(p.signature);
-            await reconcile(p);
+            await confirm(p);
             return;
           }
-          if (action === "resume") return;
+          if (action === "resume") {
+            setPending(false);
+            setMsg("");
+            toast.dismiss(id);
+            return;
+          }
           const checkTime = Math.floor(Date.now() / 1000);
           const opening = action === "buy" && row ? [row] : action === "strategy"
             ? chain?.series.filter(s => legs?.some(leg => !leg.position && leg.series === s.address)) ?? []
@@ -400,8 +420,13 @@ function Desk({
           let path = "/prepare";
           let body: unknown;
           if (action === "strategy") {
-            path = "/strategy/prepare";
-            body = { wallet: signer.address, legs };
+            if (!legs?.length) throw Error("Select a contract first.");
+            if (legs.length === 1) {
+              body = { wallet: signer.address, ...legs[0] };
+            } else {
+              path = "/strategy/prepare";
+              body = { wallet: signer.address, legs };
+            }
           } else if (action === "liquidity") {
             path = "/vaults/prepare";
             body = { wallet: signer.address, ...liquidity };
@@ -412,33 +437,39 @@ function Desk({
               wallet: signer.address,
               series: position?.series ?? row!.address,
               revision: position ? 0 : row!.revision,
+              max_unit_premium: !position && row?.rfq ? row.native_ask ?? row.ask : undefined,
               quantity: position?.quantity ?? quantity,
               position: position?.address,
               minimum_net: position ? Math.floor(position.net * 0.99) : 0,
             };
           }
-          setMsg("Preparing transaction…");
+          progress(action === "claim" ? `Checking ${claimAsset} claim…` : "Preparing transaction…");
           const transfer = typeof action === "object" ? action : null;
           if (transfer && (transfer.mint !== chain?.mint || (transfer.source.address !== owner && transfer.destination !== owner)))
             throw Error("Trading wallet or USDA mint changed.");
           const t = transfer ? await prepareUsdaTransfer(transfer) : await fetchJSON<{ transaction: string; last_valid_height: number }>(
             api + path, { method: "POST", body: JSON.stringify(body) },
           );
-          setMsg("Review the transaction in your wallet.");
+          progress("Review the transaction in your wallet.");
           if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
           const payer = transfer?.source ?? signer;
           const signed = await signPreparedTransaction(t.transaction, payer.address, payer.sign);
           if (signer.address !== ownerRef.current) throw Error("Connected wallet changed.");
           const p: Pending = { ...signed, height: t.last_valid_height, claim: action === "claim", strategy: action === "strategy" };
           localStorage.setItem(storage, JSON.stringify(p));
-          setLast(p.signature);
           setPending(true);
-          await reconcile(p, true);
+          await confirm(p, true);
           if (transfer && signer.address === ownerRef.current) setModal(null);
         },
       );
     } catch (e) {
-      setMsg(String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setMsg(message);
+      if (signature && localStorage.getItem(storage)) {
+        toast.warning(message, feedback());
+      } else {
+        toast.error(message, feedback());
+      }
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -448,23 +479,27 @@ function Desk({
     (best, r) => (!best || r.observed > best.observed ? r : best),
     undefined,
   );
-  function selectLeg(contract: Row, close: boolean) {
-    const position = close ? currentAccount?.positions.find(p => p.series === contract.address) : undefined;
-    if (busy || pending || (close && !position)) return;
+  function selectLeg(contract: Row, side: DraftLeg["side"]) {
+    if (busy || pending) return;
     setSelection({ address: contract.address });
     setStrategy(draft => {
-      if (!draft) return draft;
-      const existing = draft.find(l => l.series === contract.address);
-      const rest = draft.filter(l => l.series !== contract.address);
-      if (existing && !!existing.position === close) return rest;
-      return [...rest, { series: contract.address, name: title(contract, 2), quantity: position?.quantity ?? 1, position: position?.address }];
+      const existing = draft.find(leg => leg.series === contract.address);
+      const next: DraftLeg = { series: contract.address, name: title(contract, 2), side, quantity: 1 };
+      if (!existing) return [...draft, next];
+      if (existing.side === side) return draft.filter(leg => leg !== existing);
+      return draft.map(leg => leg === existing ? next : leg);
     });
   }
-  const ticket = strategy ? (
+  function clearTicket() {
+    setStrategy([]);
+    setModal(null);
+  }
+  const hasSelection = strategy.length > 0;
+  const ticket = hasSelection ? (
     <StrategyTicket quoteStatus={quoteStatus} legs={strategy} rows={chain?.series ?? []} account={currentAccount} owner={owner}
-      blocked={busy || pending} wallet={showWallet}
-      update={leg => setStrategy(draft => draft?.map(l => l.series === leg.series ? leg : l) ?? null)}
-      remove={series => setStrategy(draft => draft?.filter(l => l.series !== series) ?? null)}
+      blocked={busy || pending} wallet={showWallet} clear={clearTicket}
+      update={leg => setStrategy(draft => draft.map(l => l.series === leg.series ? leg : l))}
+      remove={series => setStrategy(draft => draft.filter(l => l.series !== series))}
       submit={legs => { setModal(null); void transact("strategy", undefined, undefined, legs); }} />
   ) : row && (
     <OrderPanel
@@ -490,18 +525,20 @@ function Desk({
       wallet={showWallet}
     />
   );
-  const previewLeg = strategy?.find(leg => leg.series === row?.address);
-  const payoff = row && (!strategy || (previewLeg && !previewLeg.position)) && (
+  const previewLeg = strategy.find(leg => leg.series === row?.address);
+  const payoff = row && (!hasSelection || previewLeg?.side === "buy") && (
     <PayoffPanel row={row} quantity={previewLeg?.quantity ?? quantity} analytics={data} now={now} />
   );
+  const loadingMarkets = !chain && !feedError;
   const positions = (
     <Portfolio
       account={currentAccount}
       owner={owner}
       chain={chain}
-      fills={fills}
+      fills={fills ?? []}
       close={(p) => void transact("close", p)}
       blocked={busy || pending}
+      unavailable={feedError.includes("Wallet")}
       compact={screen === "Trade"}
     />
   );
@@ -554,24 +591,17 @@ function Desk({
                     row ? (
                       <OptionChainPanel
                         strategy={strategy}
-                        toggleStrategy={() => setStrategy(draft => draft ? null : [])}
                         selectLeg={selectLeg}
-                        heldSeries={new Set(currentAccount?.positions.map(p => p.series))}
                         blocked={busy || pending}
                         referenceSpot={latest?.spot}
                         planned={chain?.strike_ladders?.[activeSymbol]}
                         rows={rows}
                         row={row}
                         analytics={data}
-                        select={(s) => {
-                          setSelection({ address: s });
-                          if (window.matchMedia("(max-width: 760px)").matches)
-                            setModal("sheet");
-                        }}
                       />
                     ) : (
                       <p className="empty">
-                        Awaiting {activeSymbol} devnet series.
+                        {loadingMarkets ? <LoadingStatus>Loading {activeSymbol} strikes…</LoadingStatus> : `Awaiting ${activeSymbol} devnet series.`}
                       </p>
                     )
                   }
@@ -593,8 +623,7 @@ function Desk({
                 {ticket ?? (
                   <>
                     <p className="empty">
-                      Order entry opens when a devnet series is available for{" "}
-                      {activeSymbol}.
+                      {loadingMarkets ? <LoadingStatus>Loading order ticket…</LoadingStatus> : `Order entry opens when a devnet series is available for ${activeSymbol}.`}
                     </p>
                     {!owner && (
                       <Button className="primary" onClick={showWallet}>
@@ -604,10 +633,10 @@ function Desk({
                   </>
                 )}
               </section>
-              {payoff || (!row && !strategy && (
+              {payoff || (!row && !hasSelection && (
                 <section className="panel payoff-panel">
                   <h2>Payoff</h2>
-                  <p className="empty">Awaiting contract data.</p>
+                  <p className="empty">{loadingMarkets ? <LoadingStatus>Loading contract…</LoadingStatus> : "Awaiting contract data."}</p>
                 </section>
               ))}
             </aside>
@@ -615,15 +644,15 @@ function Desk({
           <Button
             className="primary mobile-ticket"
             onClick={() => setModal("sheet")}
-            disabled={!row}
+            disabled={!row && !hasSelection}
           >
-            {strategy ? `View strategy (${strategy.length})` : "Open order ticket"}
+            {hasSelection ? `View ticket (${strategy.length})` : "Open order ticket"}
           </Button>
         </>
       )}
       {screen === "Faucet" && (
         <Faucet key={owner ?? "guest"} owner={owner} busy={busy} pending={pending}
-          connect={showWallet} claim={asset => void transact("claim", undefined, undefined, undefined, asset)} />
+          connect={showWallet} claim={asset => transact("claim", undefined, undefined, undefined, asset)} />
       )}
       {screen === "Portfolio" && (
         <div className="stack">
@@ -639,9 +668,6 @@ function Desk({
           {feedError}
         </p>
       )}
-      <div className="txn-status" role="status" hidden={!msg && !last}>
-        {msg} {last && <a href={explorer(last)}>View transaction</a>}
-      </div>
       {pending && (
         <Button variant="outline" disabled={busy} onClick={() => transact("resume")}>
           Check pending transaction

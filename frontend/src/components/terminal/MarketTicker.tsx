@@ -1,20 +1,32 @@
-import { memo } from "react";
-import { assets, price, type Chain, type Row } from "./model";
+import { memo, useEffect, useState } from "react";
+import { assets, price, type Chain } from "./model";
 
 export const MarketTicker = memo(function MarketTicker({
   chain,
 }: {
   chain: Chain | null;
 }) {
-  const latest = new Map<string, Row>();
-  for (const row of chain?.series ?? []) {
-    if (
-      row.observed > (latest.get(row.symbol)?.observed ?? 0) &&
-      Number.isFinite(row.spot) &&
-      row.spot > 0
-    )
-      latest.set(row.symbol, row);
-  }
+  type Tick = { observed: number; spot: number; direction?: "up" | "down" };
+  const [latest, setLatest] = useState<Map<string, Tick>>(() => new Map());
+  useEffect(() => {
+    const readings = new Map<string, Tick>();
+    for (const row of chain?.series ?? []) {
+      if (Number.isFinite(row.spot) && row.spot > 0 && row.observed > (readings.get(row.symbol)?.observed ?? 0)) {
+        readings.set(row.symbol, { observed: row.observed, spot: row.spot });
+      }
+    }
+    setLatest(previous => {
+      const next = new Map(readings);
+      for (const [symbol, tick] of readings) {
+        const prior = previous.get(symbol);
+        if (!prior) continue;
+        if (tick.observed <= prior.observed) next.set(symbol, prior);
+        else next.set(symbol, { ...tick, direction: price(tick.spot / 1e6) === price(prior.spot / 1e6)
+          ? prior.direction : tick.spot > prior.spot ? "up" : "down" });
+      }
+      return next;
+    });
+  }, [chain]);
   const markets = assets.map((symbol) => {
     const row = latest.get(symbol);
     return (
@@ -28,7 +40,7 @@ export const MarketTicker = memo(function MarketTicker({
         }
       >
         <strong>{symbol}</strong>
-        <span>{row ? "$" + price(row.spot / 1e6) : "—"}</span>
+        <span data-direction={row?.direction}>{row?.direction && <span className="sr-only">{row.direction} </span>}{row ? "$" + price(row.spot / 1e6) : "—"}</span>
       </li>
     );
   });

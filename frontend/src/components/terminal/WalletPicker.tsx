@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/ui/spinner";
 import { useRef, useState } from "react";
 import type { Wallet } from "@wallet-standard/base";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,7 @@ export function WalletPicker({ wallets, connect }: Props) {
           <img className="wallet-symbol" src={wallet.icon} alt="" />
           <span className="wallet-name">{wallet.name}</span>
           <span className="wallet-action detected">
-            {pending === wallet.name ? "Connecting…" : "Detected"}
+            {pending === wallet.name ? <LoadingStatus>Connecting…</LoadingStatus> : "Detected"}
           </span>
         </Button>
       ))}

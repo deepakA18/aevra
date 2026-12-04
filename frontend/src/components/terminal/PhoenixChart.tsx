@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/ui/spinner";
 import {
   useCallback,
   useEffect,
@@ -492,7 +493,7 @@ function TerminalChart({
           />
           {status && (
             <small role="status" className="candle-status">
-              {status}
+              {status.startsWith("Loading") ? <LoadingStatus>{status}</LoadingStatus> : status}
             </small>
           )}
         </div>

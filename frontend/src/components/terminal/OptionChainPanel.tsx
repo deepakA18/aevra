@@ -7,7 +7,6 @@ import {
   type PointerEvent,
 } from "react";
 import { Crosshair } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import type { DraftLeg } from "./StrategyTicket";
 import { fmt, formatOrderNumber, isCall, grossClosePrice, valid, type Row, type Analytics } from "./model";
 
@@ -99,24 +98,18 @@ export function OptionChainPanel({
   planned = [],
   referenceSpot,
   row,
-  select,
   analytics,
   strategy,
-  toggleStrategy,
   selectLeg,
-  heldSeries,
   blocked,
 }: {
   rows: Row[];
   planned?: number[];
   referenceSpot?: number;
   row: Row;
-  select: (s: string) => void;
   analytics: Analytics | null;
-  strategy: DraftLeg[] | null;
-  toggleStrategy: () => void;
-  selectLeg: (row: Row, close: boolean) => void;
-  heldSeries: Set<string>;
+  strategy: DraftLeg[];
+  selectLeg: (row: Row, side: DraftLeg["side"]) => void;
   blocked: boolean;
 }) {
   const ladder = useRef<HTMLDivElement>(null);
@@ -240,7 +233,7 @@ export function OptionChainPanel({
     e.currentTarget.scrollTop = origin.top - dy;
   }
   function cell(contract: Row, metric: Metric) {
-    const leg = strategy?.find(item => item.series === contract.address);
+    const leg = strategy.find(item => item.series === contract.address);
     const live = valid(contract);
     const model = analytics?.series_models?.[contract.address];
     const age = Math.floor(Date.now() / 1000) - contract.observed;
@@ -253,9 +246,9 @@ export function OptionChainPanel({
             side="bid"
             value={currentMark ? grossClosePrice(contract) : undefined}
             estimate={model?.close}
-            label={closeHelp}
-            selected={!!leg?.position}
-            onSelect={strategy && heldSeries.has(contract.address) && !blocked ? () => selectLeg(contract, true) : undefined}
+            label={`Close ${contract.symbol} $${fmt(contract.strike)} ${isCall(contract) ? "call" : "put"}. ${closeHelp}`}
+            selected={leg?.side === "close"}
+            onSelect={blocked ? undefined : () => selectLeg(contract, "close")}
           />
         );
       }
@@ -266,8 +259,8 @@ export function OptionChainPanel({
             side="ask"
             value={live && contract.capacity > 0 ? contract.ask : undefined}
             estimate={contract.touched ? undefined : model?.ask}
-            selected={strategy ? !!leg && !leg.position : contract.address === row.address}
-            onSelect={strategy ? blocked ? undefined : () => selectLeg(contract, false) : () => select(contract.address)}
+            selected={leg?.side === "buy"}
+            onSelect={blocked ? undefined : () => selectLeg(contract, "buy")}
             label={`Select ${contract.symbol} $${fmt(contract.strike)} ${contract.inverse ? currency(contract) + "-settled call" : contract.cap ? "call capped at $" + fmt(contract.cap) : "put"}`}
           />
         );
@@ -351,7 +344,7 @@ export function OptionChainPanel({
             {levels.map((level) => (
               <tr
                 key={level.key}
-                data-selected={strategy ? strategy.some(l => l.series === level[side]?.address) : level[side]?.address === row.address}
+                data-selected={strategy.some(l => l.series === level[side]?.address)}
                 data-itm={
                   !!(analytics?.model_spot || referenceSpot) &&
                   (side === "call"
@@ -403,13 +396,11 @@ export function OptionChainPanel({
           <Crosshair size={14} />
           Center ATM
         </button>
-        <Button size="sm" variant="outline" aria-pressed={strategy !== null} disabled={blocked}
-          onClick={toggleStrategy}>{strategy ? "Exit strategy" : "Build strategy"}</Button>
         <small>
           {analytics?.model_spot ? <span title={`Reference at ${referenceTime}`}>
             Phoenix {analytics.model_source === "mark" ? "mark" : analytics.model_source === "oracle" ? "oracle" : "hourly close"} <b>${fmt(analytics.model_spot, 2)}</b>
           </span> : null}
-          <span>{rows.filter(r => r.capacity > 0 && valid(r)).length} live asks</span>
+          <span>{rows.filter(r => r.capacity > 0 && valid(r)).length} {rows.some(r => r.rfq) ? "available asks" : "live asks"}</span>
           <span>Model vol{" "}
           <b>
             {analytics?.model_vol != null

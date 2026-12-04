@@ -16,7 +16,7 @@ const tradeExamples = [
 const questions = [
   ["What happens without an expiry date?", "You can keep a position open without rolling it into a new contract. Funding affects your close proceeds, and capped contracts can settle when their barrier is reached."],
   ["How do calls and puts settle?", "Covered calls pay out in the underlying asset, such as wSOL or test BTC. Puts and capped calls pay out in USDA. The order ticket shows the settlement token for each contract."],
-  ["Can I trade a strategy?", "Choose Build strategy in the strikes view to combine contracts. Review the quantities and costs for each leg before signing the trade."],
+  ["Can I trade a strategy?", "Select asks to buy contracts and bids to close positions you hold. Each selection goes into one ticket for review before you sign."],
   ["How do I try the desk?", "Open the app and connect a Solana wallet. The faucet links to devnet SOL and lets you claim mock USDA and test collateral for trading."],
 ];
 const contractTerms = [

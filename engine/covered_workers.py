@@ -233,10 +233,10 @@ async def start(role):
     for symbol in symbols:
         sides = [k for k, v in specs.items() if v.get("market") == symbol]
         if role == "mark-publisher":
+            jobs.append(periodic(symbol + " calibration", 30, lambda s=symbol: calibrate(s)))
             feed = worker_key("PUBLISHER_" + symbol, DEFAULT_KEYS / f"feed-{symbol}.json")
             jobs.append(publisher(symbol, sides, feed))
         else:
-            jobs.append(periodic(symbol + " calibration", 30, lambda s=symbol: calibrate(s)))
             jobs.append(
                 periodic(
                     symbol + " maker",

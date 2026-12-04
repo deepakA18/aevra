@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/ui/spinner";
 import { useEffect, useId, useState } from "react";
 import { Check, CircleDollarSign, Copy, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,7 @@ export function WalletFunds({ owner, mint, initialMode, tradingBalance, disabled
     : invalidRecipient ? "Enter a different Solana wallet address." : "";
   const id = useId();
   const ready = !!owner && !!source && !!mint && !!destination && !disabled && !!amount && available != null && !problem;
-  const balanceText = available != null ? units(available) + " USDA" : current ? "Unavailable" : "—";
+  const balanceText = available != null ? units(available) + " USDA" : current ? "Unavailable" : sourceKey && mint ? <LoadingStatus>Loading…</LoadingStatus> : "—";
   const short = (addr: string) => addr.slice(0, 5) + "…" + addr.slice(-5);
   const toggleMode = () => {
     setMode(deposit ? "Withdraw" : "Deposit");

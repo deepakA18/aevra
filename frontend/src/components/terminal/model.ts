@@ -7,6 +7,7 @@ export function availableBalance(account: Account, contract: Collateral) {
 }
 export type Row = Collateral & {
   prop?: boolean;
+  rfq?: boolean;
   pool_live?: number;
   covered?: boolean;
   inverse?: boolean;
@@ -102,7 +103,7 @@ export const valid = (r: Row, now = Math.floor(Date.now() / 1000)) =>
   !r.touched &&
   r.observed > 0 &&
   r.observed <= now &&
-  now <= Math.min(r.expiry, r.observed + 60);
+  (r.rfq ? now < r.expiry - 10 : now <= r.expiry) && now <= r.observed + 60;
 export function tradableSeries(chain: Chain | null, symbol: string) {
   const listings = chain?.series.filter(row => row.symbol === symbol) ?? [];
   if (listings.some(row => row.prop)) return listings.filter(row => row.prop);

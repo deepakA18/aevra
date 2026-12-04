@@ -2,6 +2,7 @@
 
 import base64
 import math
+import os
 import time
 from functools import lru_cache
 
@@ -14,6 +15,10 @@ from solders.message import Message
 from solders.pubkey import Pubkey
 from solders.sysvar import CLOCK
 from solders.transaction import Transaction
+from solders.transaction_status import (
+    TransactionErrorFieldless,
+    TransactionErrorInsufficientFundsForRent,
+)
 from spl.token.constants import WRAPPED_SOL_MINT
 from spl.token.instructions import create_idempotent_associated_token_account as ensure_ata
 from spl.token.instructions import get_associated_token_address as ata
@@ -85,8 +90,9 @@ def markets():
                 "daily_funding": max(0, s.mark - s.intrinsic()) if not s.touched else 0,
             }
         )
+    rfq = bool(os.getenv("AEVRA_RFQ_URL"))
     for pool in read_pools(m, listings(m)):
-        result.extend(covered.market_row(pool, s) for s in pool.series.values())
+        result.extend(covered.market_row(pool, s, rfq=rfq) for s in pool.series.values())
     return {
         "mint": str(m.client.mint),
         "program": str(PROGRAM),
@@ -310,6 +316,7 @@ class TradeLeg(BaseModel):
     quantity: int = Field(default=1, ge=1, le=MAX_SAFE)
     position: str | None = None
     minimum_net: int = Field(default=0, ge=0, le=MAX_SAFE)
+    max_unit_premium: int | None = Field(default=None, gt=0, le=MAX_SAFE)
 
 
 class Ticket(TradeLeg):
@@ -321,11 +328,13 @@ class StrategyTicket(BaseModel):
     legs: list[TradeLeg] = Field(min_length=2, max_length=8)
 
 
-def prepare_trades(wallet, legs):
+def prepare_trades(wallet, legs, *, rfq_maker=None):
     m = market()
     buyer = public_key(wallet)
     if not buyer.is_on_curve():
         raise HTTPException(422, "Wallet must sign the trade")
+    if rfq_maker and buyer == rfq_maker.pubkey():
+        raise HTTPException(422, "Maker authority cannot be the buyer")
     if len({leg.series for leg in legs}) != len(legs):
         raise HTTPException(422, "Combine quantities for the same series")
 
@@ -341,6 +350,7 @@ def prepare_trades(wallet, legs):
         now, free, _, rows = view_rows(m)
         return m.client, {s.address: s for s in rows}, now, lambda s: s.capacity(now, free)
 
+    prop_pools = getattr(m, "config", {}).get("prop_pools", {})
     opens, closes, signers, positions = [], [], [], []
     wrap_required = 0
     sol_close_minimum = 0
@@ -371,18 +381,29 @@ def prepare_trades(wallet, legs):
             if c.mint == WRAPPED_SOL_MINT:
                 sol_close_minimum += leg.minimum_net
         else:
+            ask, revision = s.ask, s.revision
             if not side and s.symbol == "SOL" and listings(m):
                 raise HTTPException(409, "Select a series backed by the SOL pilot vaults")
-            if side and side in getattr(m, "config", {}).get("prop_pools", {}):
-                pool = pools_snapshot(side)
-                if pool.state.live >= 8:
-                    raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
-            elif any(
-                spec["market"] == s.symbol
-                for spec in getattr(m, "config", {}).get("prop_pools", {}).values()
-            ):
+            pool = pools_snapshot(side) if side in prop_pools else None
+            if pool and pool.state.live >= 8:
+                raise HTTPException(409, "Pool at pilot capacity (8/8 slots)")
+            if not pool and any(spec["market"] == s.symbol for spec in prop_pools.values()):
                 raise HTTPException(409, "Select a maker inventory series")
-            if leg.revision != s.revision or leg.quantity > capacity(s):
+            if rfq_maker and pool:
+                ask, size, expiry = covered.rfq_terms(pool, s)
+                revision += 1
+                if leg.max_unit_premium is None or ask > leg.max_unit_premium:
+                    raise HTTPException(409, "Premium changed. Review the updated ask.")
+                if leg.quantity > size:
+                    raise HTTPException(409, "Fresh mark or maker inventory unavailable for this size.")
+                if rfq_maker not in signers:
+                    signers.append(rfq_maker)
+                opens.append(c.quote(key, rfq_maker.pubkey(), ask, leg.quantity, expiry))
+            elif (
+                leg.max_unit_premium is not None
+                or leg.revision != s.revision
+                or leg.quantity > capacity(s)
+            ):
                 raise HTTPException(409, "Quote expired or insufficient maker capacity")
             pair = Keypair()
             pk = pair.pubkey()
@@ -391,12 +412,12 @@ def prepare_trades(wallet, legs):
                 [
                     allocate(m.rpc, buyer, pk, POSITION_SPACE, PROGRAM),
                     ensure_ata(buyer, c.custody(pk)[0], c.mint),
-                    c.open(key, pk, buyer, s.revision, leg.quantity),
+                    c.open(key, pk, buyer, revision, leg.quantity),
                 ]
             )
             if c.mint == WRAPPED_SOL_MINT:
                 call_client = c
-                wrap_required += leg.quantity * s.ask
+                wrap_required += leg.quantity * ask
         positions.append(str(pk))
 
     funding = []
@@ -413,15 +434,42 @@ def prepare_trades(wallet, legs):
     return packet, positions
 
 
+def prepare_order(wallet, legs):
+    url = os.getenv("AEVRA_RFQ_URL")
+    desk = market()
+    pools = getattr(desk, "config", {}).get("prop_pools", {})
+    if url and any(not leg.position and covered_side(desk, leg.series) in pools for leg in legs):
+        try:
+            response = httpx.post(
+                url.rstrip("/") + "/prepare",
+                json={"wallet": wallet, "legs": [leg.model_dump() for leg in legs]},
+                timeout=15,
+            )
+        except httpx.RequestError as exc:
+            raise HTTPException(503, "Maker temporarily unavailable. Try again.") from exc
+        if response.status_code in (404, 409, 422, 503):
+            try:
+                detail = response.json()["detail"]
+            except (KeyError, ValueError, TypeError):
+                detail = "Maker temporarily unavailable. Try again."
+            raise HTTPException(response.status_code, detail)
+        if response.status_code != 200:
+            raise HTTPException(503, "Maker temporarily unavailable. Try again.")
+        packet = response.json()
+        positions = packet.pop("positions")
+        return packet, positions
+    return prepare_trades(wallet, legs)
+
+
 @router.post("/prepare")
 def prepare(t: Ticket):
-    packet, positions = prepare_trades(t.wallet, [t])
+    packet, positions = prepare_order(t.wallet, [t])
     return {**packet, "position": positions[0]}
 
 
 @router.post("/strategy/prepare")
 def prepare_strategy(t: StrategyTicket):
-    packet, positions = prepare_trades(t.wallet, t.legs)
+    packet, positions = prepare_order(t.wallet, t.legs)
     return {**packet, "positions": positions}
 
 
@@ -488,7 +536,8 @@ def prepare_claim(wallet: str, asset: str = "USDA"):
     if not status["enabled"]:
         raise HTTPException(503, f"{asset} faucet is unavailable")
     if status["now"] < status["next_claim_at"]:
-        raise HTTPException(429, "Wallet cooldown or daily faucet limit reached")
+        next_claim = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(status["next_claim_at"]))
+        raise HTTPException(429, f"{asset} claim limit reached. Next claim at {next_claim}.")
     rent = m.rpc.get_minimum_balance_for_rent_exemption(faucet.RECEIPT_SIZE).value
     ixs = faucet.claim_instructions(
         c, owner, authority, receipt, rent, legacy=asset == "USDA", capped=capped
@@ -497,9 +546,23 @@ def prepare_claim(wallet: str, asset: str = "USDA"):
     tx = Transaction.new_unsigned(Message.new_with_blockhash(ixs, owner, block.blockhash))
     simulation = m.rpc.simulate_transaction(tx, sig_verify=False, commitment="confirmed").value
     if simulation.err:
-        raise HTTPException(
-            409, "Claim simulation failed. Check your devnet SOL for fees and account rent."
-        )
+        logs = simulation.logs or []
+        if "Transfer: `from` must not carry data" in logs:
+            detail = (
+                "This wallet stores on-chain data and cannot pay faucet account rent. "
+                "Connect a regular devnet wallet to claim."
+            )
+        elif simulation.err == TransactionErrorFieldless.AccountNotFound:
+            detail = "Devnet could not find an account for this claim. If this is a new wallet, fund it with devnet SOL first."
+        elif simulation.err == TransactionErrorFieldless.InsufficientFundsForFee:
+            detail = "This wallet needs more devnet SOL for the claim transaction fee."
+        elif isinstance(simulation.err, TransactionErrorInsufficientFundsForRent) or any(
+            line.startswith("Transfer: insufficient lamports") for line in logs
+        ):
+            detail = "The claim needs more devnet SOL for account rent."
+        else:
+            detail = f"{asset} claim simulation failed ({simulation.err})."
+        raise HTTPException(409, detail)
     return dict(
         transaction=base64.b64encode(bytes(tx)).decode(),
         last_valid_height=block.last_valid_block_height,
