@@ -1,7 +1,7 @@
 import { LoadingStatus } from "@/components/ui/spinner";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { needsQuote } from "./useQuoteRefresh";
+import { needsQuote, unavailableAsk } from "./useQuoteRefresh";
 import type { ReviewLine } from "./OrderReview";
 import { availableBalance, currency, floorNet, orderSettlement, valid, type Account, type Row } from "./model";
 
@@ -52,10 +52,10 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
       else if (!account) detail = "Checking wallet positions…";
       else if (!position) detail = "No matching position to close.";
       else detail = "Waiting for a current settlement price.";
-    } else if (row?.pool_live === 8) {
-      detail = "Pool at pilot capacity (8/8 slots)";
-    } else if (!row || !valid(row) || needsQuote(row, now)) {
-      detail = row?.rfq ? "Settlement mark is stale." : "Waiting for a live ask.";
+    } else if (!row) {
+      detail = "Contract data unavailable.";
+    } else if (!row.revision || !row.capacity || !valid(row, now) || needsQuote(row, now) || row.pool_live === 8) {
+      detail = unavailableAsk(row, now, quoteStatus);
     }
     return { leg, row, held, position, quantity, amount, ready, order, detail };
   });
@@ -81,7 +81,7 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
     {items.map(({ leg, held, position, quantity, detail }) => <div className="strategy-leg" key={leg.series}>
       <div>
         <strong>{leg.side === "close" ? "Close" : "Buy"} {leg.name}</strong>
-        <small>{detail}</small>
+        <small>{detail.startsWith("Refreshing") ? <LoadingStatus>{detail}</LoadingStatus> : detail}</small>
         {leg.side === "close" && (held.length > 1 || (!position && held.length > 0)) && <select aria-label={'Position for ' + leg.name} value={position?.address ?? ""}
           disabled={blocked} onChange={e => update({ ...leg, position: e.target.value })}>
           {!position && <option value="">Choose a position</option>}
@@ -94,7 +94,6 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
       <Button variant="ghost" size="icon-xs" aria-label={'Remove ' + leg.name} disabled={blocked}
         onClick={() => remove(leg.series)}><X size={14}/></Button>
     </div>)}
-    {quoteStatus && items.some(i => i.leg.side === "buy" && i.row && needsQuote(i.row, now)) && <p className="note">{quoteStatus.startsWith("Refreshing") ? <LoadingStatus>{quoteStatus}</LoadingStatus> : quoteStatus}</p>}
     {priced && <dl className="ledger">{summary}</dl>}
     {tooLarge && <p className="note">One transaction supports up to eight legs, including up to two buys. Remove legs to continue.</p>}
     {owner && priced && account && !affordable && <p className="note">Insufficient balance for this strategy.</p>}

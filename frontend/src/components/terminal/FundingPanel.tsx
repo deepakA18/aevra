@@ -10,7 +10,7 @@ export function FundingPanel({
   const fresh = valid(row);
   const premium = row.revision
     ? orderSettlement((row.native_ask ?? row.ask) * quantity, row)
-    : "Awaiting quote";
+    : "—";
   return (
     <dl className="ledger">
       <div>

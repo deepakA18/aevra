@@ -7,6 +7,14 @@ export function needsQuote(row: Row, now: number) {
     (!row.revision || !valid(row, now) || Math.min(row.expiry, row.observed + 60) - now < 15);
 }
 
+export function unavailableAsk(row: Row, now: number, refreshStatus: string) {
+  if (row.touched) return "Payout boundary reached.";
+  if (row.pool_live === 8) return "Pool at pilot capacity (8/8 slots)";
+  if (needsQuote(row, now) && refreshStatus) return refreshStatus;
+  if (row.rfq && !valid(row, now)) return "Settlement mark is stale.";
+  return `No live ask for ${row.symbol} at this strike.`;
+}
+
 export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Promise<void>) {
   const markets = [...new Set(rows.filter(row => needsQuote(row, now)).map(row => row.symbol))].sort().join(",");
   const lastRequest = useRef(new Map<string, number>());
@@ -51,5 +59,5 @@ export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Pro
     };
   }, [markets, reloadChain]);
   return markets ? (failed ? "Quote refresh unavailable. Retrying…" :
-    slow ? "Waiting for the maker to publish a live quote…" : "Refreshing live market quote…") : "";
+    slow ? "No live ask yet. Retrying…" : "Refreshing live market quote…") : "";
 }

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
+import { unavailableAsk } from "./useQuoteRefresh";
 import type { ReviewLine } from "./OrderReview";
 import { availableBalance, currency, fmt, title, valid, orderSettlement, isCall, type Row, type Account } from "./model";
 
@@ -48,7 +49,8 @@ export function OrderPanel({
   const strikeHint = useId();
   const [editingStrike, setEditingStrike] = useState(false);
   const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
-  const fresh = listed && valid(row) && !quoteStatus;
+  const now = Math.floor(Date.now() / 1000);
+  const fresh = listed && valid(row, now) && !quoteStatus && row.revision > 0;
   const wholeSize = Number.isSafeInteger(qty) && qty > 0;
   const sizeOK = wholeSize && qty <= row.capacity;
   const ask = row.native_ask ?? row.ask;
@@ -150,10 +152,8 @@ export function OrderPanel({
         </div>
       </div>
       {listed && <FundingPanel row={row} quantity={wholeSize ? qty : 0} />}
-      {!listed ? null : row.pool_live === 8 ? <p className="note">Pool at pilot capacity (8/8 slots)</p> : !fresh ? (
-        <p className="note">{row.touched ? "Payout boundary reached." : quoteStatus.startsWith("Refreshing") ? <LoadingStatus>{quoteStatus}</LoadingStatus> : quoteStatus || (row.rfq ? "Settlement mark is stale." : "Waiting for a fresh maker quote.")}</p>
-      ) : !capacity ? (
-        <p className="note">Maker size is currently unavailable.</p>
+      {!listed ? null : !fresh || !capacity || row.pool_live === 8 ? (
+        <p className="note">{quoteStatus.startsWith("Refreshing") ? <LoadingStatus>{quoteStatus}</LoadingStatus> : unavailableAsk(row, now, quoteStatus)}</p>
       ) : !sizeOK ? (
         <p className="note">Enter 1–{capacity.toLocaleString()} whole contracts.</p>
       ) : insufficient ? (

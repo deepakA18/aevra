@@ -31,7 +31,7 @@ import {
   type Fill,
   type Analytics,
   type Chain,
-  fmt,
+  formatOrderNumber,
   explorer,
 } from "./terminal/model";
 import { needsQuote, useQuoteRefresh } from "./terminal/useQuoteRefresh";
@@ -288,7 +288,7 @@ function Desk({
     setModal("wallet");
   };
   const currentAccount = account?.wallet === owner ? account : null;
-  const walletBalance = currentAccount ? fmt(currentAccount.cash) + " USDA" : "—";
+  const walletBalance = currentAccount ? formatOrderNumber(currentAccount.cash / 1e6) + " USDA" : "—";
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const watched = screen !== "Trade" ? [] : [
     ...(strikesVisible ? rows : row ? [row] : []),
@@ -678,10 +678,7 @@ function Desk({
               <p className="address">{owner}</p>
               <p>
                 {currentAccount
-                  ? fmt(currentAccount.cash) +
-                    " USDA and " +
-                    (currentAccount.lamports / 1e9).toFixed(4) +
-                    " devnet SOL"
+                  ? `${walletBalance} and ${formatOrderNumber(currentAccount.lamports / 1e9)} devnet SOL`
                   : "Loading balances…"}
               </p>
               <Button variant="outline" onClick={() => copy(owner)}>Copy address</Button>
