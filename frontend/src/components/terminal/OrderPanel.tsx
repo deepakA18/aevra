@@ -4,9 +4,9 @@ import { Button } from "@/components/ui/button";
 import { useId, useState } from "react";
 import { AssetIcon } from "./AssetIcon";
 import { FundingPanel } from "./FundingPanel";
-import { unavailableAsk } from "./useQuoteRefresh";
+import { reviewableAsk, unavailableAsk } from "./useQuoteRefresh";
 import type { ReviewLine } from "./OrderReview";
-import { availableBalance, currency, fmt, title, valid, orderSettlement, isCall, type Row, type Account } from "./model";
+import { availableBalance, currency, fmt, title, orderSettlement, isCall, type Row, type Account } from "./model";
 
 type Props = {
   quoteStatus: string;
@@ -50,7 +50,7 @@ export function OrderPanel({
   const [editingStrike, setEditingStrike] = useState(false);
   const listed = strikeText === undefined || strikeInMicros(strikeText) === row.strike;
   const now = Math.floor(Date.now() / 1000);
-  const fresh = listed && valid(row, now) && !quoteStatus && row.revision > 0;
+  const fresh = listed && reviewableAsk(row, now);
   const wholeSize = Number.isSafeInteger(qty) && qty > 0;
   const sizeOK = wholeSize && qty <= row.capacity;
   const ask = row.native_ask ?? row.ask;

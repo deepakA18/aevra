@@ -7,6 +7,11 @@ export function needsQuote(row: Row, now: number) {
     (!row.revision || !valid(row, now) || Math.min(row.expiry, row.observed + 60) - now < 15);
 }
 
+export function reviewableAsk(row: Row, now: number) {
+  return row.revision > 0 && row.capacity > 0 && row.pool_live !== 8 &&
+    valid(row, now) && Math.min(row.expiry, row.observed + 60) > now + 3;
+}
+
 export function unavailableAsk(row: Row, now: number, refreshStatus: string) {
   if (row.touched) return "Payout boundary reached.";
   if (row.pool_live === 8) return "Pool at pilot capacity (8/8 slots)";
@@ -43,21 +48,22 @@ export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Pro
       if (active) setFailed(results.some(r => r.status === "rejected"));
     }
     void wake();
-    const timer = window.setInterval(wake, 5000);
-    const poll = window.setInterval(() => {
+    // One wake keeps worker demand alive for 75s. Normal chain polling picks up recovery.
+    const timer = window.setInterval(wake, 30000);
+    const poll = window.setTimeout(() => {
       if (document.visibilityState === "visible") void reloadChain().catch(() => {});
     }, 2000);
-    const timeout = window.setTimeout(() => setSlow(true), 30000);
+    const timeout = window.setTimeout(() => setSlow(true), 6000);
     document.addEventListener("visibilitychange", wake);
     return () => {
       active = false;
       controller.abort();
       clearInterval(timer);
-      clearInterval(poll);
+      clearTimeout(poll);
       clearTimeout(timeout);
       document.removeEventListener("visibilitychange", wake);
     };
   }, [markets, reloadChain]);
-  return markets ? (failed ? "Quote refresh unavailable. Retrying…" :
-    slow ? "No live ask yet. Retrying…" : "Refreshing live market quote…") : "";
+  return markets ? (failed ? "Quote service unavailable." :
+    slow ? "No executable ask at this strike." : "Refreshing live market quote…") : "";
 }

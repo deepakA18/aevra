@@ -1,7 +1,7 @@
 import { LoadingStatus } from "@/components/ui/spinner";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { needsQuote, unavailableAsk } from "./useQuoteRefresh";
+import { needsQuote, reviewableAsk, unavailableAsk } from "./useQuoteRefresh";
 import type { ReviewLine } from "./OrderReview";
 import { availableBalance, currency, floorNet, orderSettlement, valid, type Account, type Row } from "./model";
 
@@ -40,7 +40,7 @@ export function StrategyTicket({ quoteStatus, legs, rows, account, owner, blocke
     const amount = closing ? -(position ? floorNet(position) : 0) : premium * quantity;
     const priced = !!row && (closing
       ? !!position?.closeable && (row.touched || (row.observed > 0 && row.observed <= now && now - row.observed <= 60))
-      : valid(row) && !needsQuote(row, now) && row.capacity >= quantity && row.revision > 0);
+      : reviewableAsk(row, now) && row.capacity >= quantity);
     const ready = priced && Number.isSafeInteger(quantity) && quantity > 0 && Number.isSafeInteger(amount);
     const order = { series: leg.series, revision: closing ? 0 : row?.revision ?? 0,
       max_unit_premium: !closing && row?.rfq ? premium : undefined,
