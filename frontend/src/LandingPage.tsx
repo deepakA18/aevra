@@ -17,7 +17,7 @@ const questions = [
   ["What happens without an expiry date?", "You can keep a position open without rolling it into a new contract. Funding affects your close proceeds, and capped contracts can settle when their barrier is reached."],
   ["How do calls and puts settle?", "Covered calls pay out in the underlying asset, such as wSOL or test BTC. Puts and capped calls pay out in USDA. The order ticket shows the settlement token for each contract."],
   ["Can I trade a strategy?", "Select asks to buy contracts and bids to close positions you hold. Each selection goes into one ticket for review before you sign."],
-  ["How do I try the desk?", "Open the app and connect a Solana wallet. The faucet links to devnet SOL and lets you claim mock USDA and test collateral for trading."],
+  ["How do I try the desk?", "Open the app and connect a Solana wallet. Use the faucet to get test tokens for trading."],
 ];
 const contractTerms = [
   ["Expiry", "Choose an expiry up to 400 days out", "Daily, weekly or monthly expiries", "No scheduled expiry"],
@@ -56,7 +56,7 @@ export default function LandingPage() {
         <main id="home-main">
           <section className="home-hero" aria-labelledby="home-title">
             <div className="home-intro">
-              <span className="home-network">Solana devnet</span>
+              <span className="home-network">Solana</span>
               <div className="home-pitch">
                 <h1 id="home-title">Options<br /><em>without expiry.</em></h1>
                 <p>Build a strategy from calls and puts on crypto, equities, and commodities.</p>
@@ -138,7 +138,7 @@ export default function LandingPage() {
             <h2 id="compare-title">How the contracts compare</h2>
             <div className="home-table-scroll" role="region" aria-labelledby="compare-title" tabIndex={0}>
               <table aria-labelledby="compare-title">
-                <thead><tr><th scope="col">Contract terms</th><th scope="col">Derive<small>European options</small></th><th scope="col">Paradex<small>Dated options</small></th><th scope="col">Aevra<small>Solana devnet</small></th></tr></thead>
+                <thead><tr><th scope="col">Contract terms</th><th scope="col">Derive<small>European options</small></th><th scope="col">Paradex<small>Dated options</small></th><th scope="col">Aevra<small>Everlasting options</small></th></tr></thead>
                 <tbody>{contractTerms.map(([term, derive, paradex, aevra]) =>
                   <tr key={term}><th scope="row">{term}</th><td>{derive}</td><td>{paradex}</td><td>{aevra}</td></tr>
                 )}</tbody>
@@ -157,7 +157,7 @@ export default function LandingPage() {
           </section>
           <section className="home-invite" aria-labelledby="invite-title">
             <div><h2 id="invite-title">Build your first<br /><em>options strategy.</em></h2>
-              <a className="home-cta" href={launchDeskUrl}>Try the devnet desk</a>
+              <a className="home-cta" href={launchDeskUrl}>Open trading desk</a>
             </div>
             <img src="/aevra-loop.jpg" loading="lazy" alt="" width="1024" height="1024" />
           </section>
