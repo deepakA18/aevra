@@ -2,6 +2,9 @@
 
 import json
 import os
+import time
+
+import httpx
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import text
@@ -10,6 +13,24 @@ from db.session import get_session_factory
 from exchange.capped_market import manifest_path
 
 router = APIRouter()
+_last_warm = float("-inf")
+
+
+async def warm_hosted_maker():
+    """Warm a sleeping free signer while the visitor browses, outside the chain read."""
+    global _last_warm
+    url = os.getenv("AEVRA_RFQ_URL")
+    now = time.monotonic()
+    if not url or not os.getenv("AEVRA_RFQ_SHARED_TOKEN") or now - _last_warm < 120:
+        return
+    _last_warm = now
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(url.rstrip("/") + "/health")
+            response.raise_for_status()
+    except httpx.HTTPError:
+        # Allow a later page poll to retry after a short pause.
+        _last_warm = now - 100
 
 
 @router.post("/quote/refresh", status_code=202)

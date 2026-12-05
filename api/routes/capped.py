@@ -7,7 +7,7 @@ import time
 from functools import lru_cache
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 from solders.clock import Clock
 from solders.keypair import Keypair
@@ -65,7 +65,10 @@ def view_rows(m):
 
 
 @router.get("/markets")
-def markets():
+def markets(background_tasks: BackgroundTasks = None):
+    if background_tasks is not None:
+        from api.routes.quote_refresh import warm_hosted_maker
+        background_tasks.add_task(warm_hosted_maker)
     m = market()
     now, free, locked, rows = view_rows(m)
     result = []
@@ -461,10 +464,14 @@ def prepare_order(wallet, legs):
     desk = market()
     pools = getattr(desk, "config", {}).get("prop_pools", {})
     if url and any(not leg.position and covered_side(desk, leg.series) in pools for leg in legs):
+        token = os.getenv("AEVRA_RFQ_SHARED_TOKEN")
+        if token and not url.startswith("https://"):
+            raise HTTPException(503, "Hosted maker requires HTTPS")
         try:
             response = httpx.post(
                 url.rstrip("/") + "/prepare",
                 json={"wallet": wallet, "legs": [leg.model_dump() for leg in legs]},
+                headers={"Authorization": "Bearer " + token} if token else {},
                 timeout=15,
             )
         except httpx.RequestError as exc:

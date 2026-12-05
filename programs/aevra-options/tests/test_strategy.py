@@ -209,9 +209,12 @@ def test_on_demand_maker_signs_exact_strategy(monkeypatch, atomic):
     monkeypatch.setattr(rfq_service.app.state, "maker", market.maker, raising=False)
     private = TestClient(rfq_service.app)
     monkeypatch.setattr(
-        capped.httpx, "post", lambda url, json, timeout: private.post("/prepare", json=json)
+        capped.httpx, "post", lambda url, json, timeout, headers: private.post("/prepare", json=json, headers=headers)
     )
-    monkeypatch.setenv("AEVRA_RFQ_URL", "http://private-maker")
+    monkeypatch.setenv("AEVRA_RFQ_URL", "https://private-maker")
+    monkeypatch.setenv("AEVRA_RFQ_SHARED_TOKEN", "test-only-token")
+    payload = {"wallet": str(buyer), "legs": [leg.model_dump() for leg in legs]}
+    assert private.post("/prepare", json=payload).status_code == 401
 
     def prepare():
         packet = capped.prepare_strategy(capped.StrategyTicket(wallet=str(buyer), legs=legs))
