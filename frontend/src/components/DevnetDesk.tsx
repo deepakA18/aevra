@@ -290,7 +290,9 @@ function Desk({
   const currentAccount = account?.wallet === owner ? account : null;
   const walletBalance = currentAccount ? formatOrderNumber(currentAccount.cash / 1e6) + " USDA" : "—";
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  const watched = screen !== "Trade" ? [] : [
+  const watched = screen === "Portfolio"
+    ? chain?.series.filter(s => currentAccount?.positions.some(p => p.series === s.address)) ?? []
+    : screen !== "Trade" ? [] : [
     ...(strikesVisible ? rows : row ? [row] : []),
     ...(chain?.series.filter(s => strategy.some(leg => leg.side === "buy" && leg.series === s.address)) ?? []),
   ];

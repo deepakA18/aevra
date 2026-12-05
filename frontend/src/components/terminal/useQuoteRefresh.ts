@@ -21,7 +21,8 @@ export function unavailableAsk(row: Row, now: number, refreshStatus: string) {
 }
 
 export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Promise<void>) {
-  const markets = [...new Set(rows.filter(row => needsQuote(row, now)).map(row => row.symbol))].sort().join(",");
+  const needsStandingQuote = rows.some(row => needsQuote(row, now));
+  const markets = [...new Set(rows.filter(row => row.rfq || needsQuote(row, now)).map(row => row.symbol))].sort().join(",");
   const lastRequest = useRef(new Map<string, number>());
   const [failed, setFailed] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -64,6 +65,6 @@ export function useQuoteRefresh(rows: Row[], now: number, reloadChain: () => Pro
       document.removeEventListener("visibilitychange", wake);
     };
   }, [markets, reloadChain]);
-  return markets ? (failed ? "Quote service unavailable." :
+  return needsStandingQuote ? (failed ? "Quote service unavailable." :
     slow ? "No executable ask at this strike." : "Refreshing live market quote…") : "";
 }

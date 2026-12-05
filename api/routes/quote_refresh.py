@@ -1,5 +1,6 @@
 """Record public quote demand. Signing keys live exclusively with the workers."""
 
+import asyncio
 import json
 import os
 import time
@@ -14,6 +15,28 @@ from exchange.capped_market import manifest_path
 
 router = APIRouter()
 _last_warm = float("-inf")
+_publisher_locks = {}
+_publisher_last_wake = {}
+
+
+async def wake_publisher(market):
+    url = os.getenv("AEVRA_PUBLISHER_URL")
+    if not url:
+        return
+    token = os.environ["AEVRA_PUBLISHER_SHARED_TOKEN"]
+    async with _publisher_locks.setdefault(market, asyncio.Lock()):
+        if time.monotonic() - _publisher_last_wake.get(market, float("-inf")) < 20:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=75) as client:
+                response = await client.post(
+                    f"{url.rstrip('/')}/wake/{market}",
+                    headers={"Authorization": "Bearer " + token},
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Settlement publisher is unavailable.") from exc
+        _publisher_last_wake[market] = time.monotonic()
 
 
 async def warm_hosted_maker():
@@ -39,6 +62,7 @@ async def request_refresh(market: str):
     if market not in {spec["market"] for spec in pools.values()}:
         raise HTTPException(404, "No maker pool for this market")
     if os.getenv("AEVRA_RFQ_URL"):
+        await wake_publisher(market)
         return {"market": market, "status": "on_demand"}
     async with get_session_factory().begin() as db:
         await db.execute(
