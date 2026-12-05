@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock3, Infinity as InfinityIcon, Layers2, Minus, Moon, Plus, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useThemeStore } from "./ThemeContext";
@@ -20,11 +20,52 @@ const questions = [
   ["How do I try the desk?", "Open the app and connect a Solana wallet. Use the faucet to get test tokens for trading."],
 ];
 const contractTerms = [
+  ["Strike selection", "Choose a listed strike", "Choose a listed strike", "Choose a listed strike"],
   ["Expiry", "Choose an expiry up to 400 days out", "Daily, weekly or monthly expiries", "No scheduled expiry"],
+  ["Keeping the hedge past Friday’s expiry", "Open a later-dated option", "Open a later-dated option", "Keep the same strike open while funding accrues"],
   ["Option funding", "No periodic funding", "No periodic funding", "Accrues while the position is open"],
   ["Settlement", "At expiry", "At expiry", "On redemption or at a capped contract’s barrier"],
   ["Payout currency", "USDC", "USDC", "Underlying token for covered calls, USDA for puts and capped calls"],
 ];
+
+function ExpiryTimeline() {
+  const figure = useRef<HTMLElement>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    if (!figure.current || !("IntersectionObserver" in window)) {
+      setRevealed(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setRevealed(true);
+        observer.disconnect();
+      }
+    }, { threshold: 0.5 });
+    observer.observe(figure.current);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <figure ref={figure} className="home-timeline" data-revealed={revealed}>
+      <figcaption><strong>SOL $65 put</strong><span>Illustrative</span></figcaption>
+      <div className="expiry-plot" aria-hidden="true">
+        <span className="expiry-strike">$65 strike</span>
+        <svg width="100%" height="120">
+          <line className="expiry-guide" x1="2%" y1="40" x2="98%" y2="40" />
+          <line className="expiry-move" x1="2%" y1="18" x2="98%" y2="117" />
+          <circle cx="2%" cy="18" r="4" />
+          <circle className="expiry-arrival" cx="98%" cy="117" r="4" />
+        </svg>
+      </div>
+      <ol>
+        <li><span>Friday</span><strong>$67</strong><small>Put expires worthless.</small></li>
+        <li className="expiry-arrival"><span>Monday</span><strong>$58</strong><small>SOL falls $7 below the strike.</small></li>
+      </ol>
+    </figure>
+  );
+}
 
 export default function LandingPage() {
   const { mode, toggle } = useThemeStore();
@@ -73,13 +114,7 @@ export default function LandingPage() {
               <h2 id="problem-title">The problem</h2>
               <p className="home-thesis">Right on the move.<br /><em>Late on the date.</em></p>
             </div>
-            <figure className="home-timeline">
-              <figcaption>Example <strong>SOL call with a $100 strike</strong></figcaption>
-              <ol>
-                <li><span>Friday</span><strong>$98</strong><small>Dated call expires worthless.</small></li>
-                <li><span>Monday</span><strong>$110</strong><small>SOL rallies after expiry.</small></li>
-              </ol>
-            </figure>
+            <ExpiryTimeline />
           </section>
 
           <section className="home-use" aria-labelledby="use-title">

@@ -77,17 +77,32 @@
   color: var(--muted); font-size: .875rem;
 }
 .home-timeline figcaption strong, .home-payoff strong { color: var(--ink); font-weight: 500; }
-.home-timeline ol { display: grid; grid-template-columns: 1fr 1fr; list-style: none; margin-top: 32px; }
-.home-timeline li { position: relative; padding: 14px 6px 0 0; border-top: 1px solid var(--line); }
-.home-timeline li:first-child { border-top-style: dashed; }
-.home-timeline li::before { content: ""; position: absolute; top: -5px; width: 8px; height: 8px; border: 1px solid var(--tint); background: var(--paper); }
-.home-timeline li:last-child::before { background: var(--tint); }
+.home-timeline figcaption { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.expiry-plot { position: relative; margin-block: 18px 12px; }
+.expiry-plot svg { display: block; overflow: visible; fill: currentColor; }
+.expiry-strike { position: absolute; right: 2%; top: 17px; color: var(--muted); font-size: .8rem; }
+.expiry-guide { stroke: var(--muted); stroke-dasharray: 3 5; }
+.expiry-move { fill: none; stroke: currentColor; stroke-width: 2; }
+.home-timeline ol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 10px 0 0; list-style: none; border-top: 1px solid var(--line); }
+.home-timeline li:last-child { text-align: right; }
 .home-timeline li > * { display: block; }
 .home-timeline li span { color: var(--muted); font-size: .875rem; }
 .home-timeline li strong, .home-payoff output {
   font-size: clamp(1.9rem, 3.2vw, 3.4rem); font-weight: 450; letter-spacing: -.045em; line-height: 1.2;
 }
 .home-timeline li small, .home-payoff small { color: var(--muted); font-size: .82rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .home-timeline .expiry-move { clip-path: inset(0 100% 0 0); }
+  .home-timeline .expiry-arrival { opacity: 0; }
+  .home-timeline[data-revealed="true"] .expiry-move {
+    clip-path: inset(0);
+    transition: clip-path 1.1s ease-in-out .9s;
+  }
+  .home-timeline[data-revealed="true"] .expiry-arrival {
+    opacity: 1;
+    transition: opacity .35s ease-out 1.85s;
+  }
+}
 .home-example { margin-top: 24px; padding: clamp(20px, 3.4vw, 50px); background: color-mix(in srgb,var(--tint) 7%,var(--paper)); }
 .home-example h3 { font-size: clamp(1.9rem, 3.3vw, 3.4rem); line-height: 1.1; letter-spacing: -.045em; }
 .home-example-info dl { margin: 22px 0; max-width: 24rem; }
